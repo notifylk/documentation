@@ -8,12 +8,13 @@
 # inline scripts Starlight puts on the pages (src/integrations/csp-script-hashes.mjs).
 
 # --- every response: security headers, and HTML is revalidated on every visit --------------
+# No Strict-Transport-Security here, as on www.notify.lk: HSTS is configured zone-wide in
+# the Cloudflare dashboard (SSL/TLS > Edge Certificates), so it covers every notify.lk host.
 # CSP: everything is served from this site. 'wasm-unsafe-eval' lets Pagefind (search) run
 # its WebAssembly index. style-src keeps 'unsafe-inline' because Starlight and Expressive
 # Code (code blocks) use inline style attributes. data: images are the icons in CSS.
 /*
   Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'inline-script-hashes'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests
-  Strict-Transport-Security: max-age=31536000; includeSubDomains
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
   Referrer-Policy: strict-origin-when-cross-origin
