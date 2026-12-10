@@ -1,0 +1,92 @@
+name: Daily rebuild
+
+# Rebuilds the production site once a day through a Cloudflare Pages deploy hook. The app's
+# production deploy triggers its own hook (docs/RUNBOOK.md, step 3); this is the safety net,
+# so a missed hook leaves the v2 reference out of date for at most a day.
+#
+# GitHub runs `schedule` and `workflow_dispatch` workflows only from the default branch
+# (`master`), so this file is merged into `master` on its own before the switch-over
+# (docs/RUNBOOK.md, step 5). GitHub disables scheduled workflows in a public repository after
+# 60 days without activity; the `keepalive` job re-enables this one on every run.
+
+on:
+  schedule:
+    # 21:17 UTC is 02:47 in Sri Lanka (UTC+5:30). Off the hour, when GitHub's scheduler is busiest.
+    - cron: '17 21 * * *'
+  workflow_dispatch:
+
+# No job checks out code. Only `keepalive` gets a token permission, and only `actions: write`.
+permissions: {}
+
+concurrency:
+  group: daily-rebuild
+  cancel-in-progress: false
+
+jobs:
+  rebuild:
+    name: Trigger the Cloudflare Pages deploy hook
+    # Forks have no secret, and must not rebuild the real site.
+    if: github.repository == 'notifylk/documentation'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # The hook URL is a credential: anyone who has it can start builds. It is never printed,
+      # is masked, and reaches curl on stdin rather than on its command line.
+      - name: Call the deploy hook
+        env:
+          CF_PAGES_DEPLOY_HOOK: ${{ secrets.CF_PAGES_DEPLOY_HOOK }}
+        run: |
+          set -euo pipefail
+
+          # A pasted value may end in a newline.
+          hook="$(printf '%s' "${CF_PAGES_DEPLOY_HOOK:-}" | tr -d '[:space:]')"
+          if [ -z "$hook" ]; then
+            echo "::error title=CF_PAGES_DEPLOY_HOOK is not set::Store the Cloudflare Pages deploy hook URL as the CF_PAGES_DEPLOY_HOOK repository secret (docs/RUNBOOK.md, step 2)."
+            exit 1
+          fi
+          echo "::add-mask::${hook}"
+
+          if [[ ! "$hook" =~ ^https://api\.cloudflare\.com/client/v4/pages/webhooks/deploy_hooks/[A-Za-z0-9-]+$ ]]; then
+            echo "::error title=CF_PAGES_DEPLOY_HOOK is not a deploy hook URL::Expected https://api.cloudflare.com/client/v4/pages/webhooks/deploy_hooks/<id>. Copy it again from the Pages project (docs/RUNBOOK.md, step 2)."
+            exit 1
+          fi
+
+          response="${RUNNER_TEMP}/deploy-hook-response.json"
+          # --retry covers network errors and 408/429/5xx. A duplicate build is harmless.
+          if ! status="$(printf 'url = "%s"\n' "$hook" | curl --config - \
+            --request POST --silent --show-error \
+            --output "$response" --write-out '%{http_code}' \
+            --connect-timeout 10 --max-time 30 \
+            --retry 3 --retry-delay 15 --retry-all-errors)"; then
+            echo "::error title=Deploy hook unreachable::curl failed after retries (see the curl error above)."
+            exit 1
+          fi
+
+          if [[ ! "$status" =~ ^2 ]] || [ "$(jq -r '.success' "$response" 2>/dev/null || true)" = "false" ]; then
+            errors="$(jq -c '.errors // empty' "$response" 2>/dev/null || true)"
+            echo "::error title=Deploy hook failed::Cloudflare answered HTTP ${status}. ${errors}"
+            exit 1
+          fi
+
+          deployment="$(jq -r '.result.id // empty' "$response" 2>/dev/null || true)"
+          message="Cloudflare Pages accepted the deploy hook (HTTP ${status})${deployment:+, deployment ${deployment}}. Follow the build in the Pages project's Deployments list."
+          echo "$message"
+          echo "$message" >> "$GITHUB_STEP_SUMMARY"
+
+  # GitHub turns off a scheduled workflow after 60 days without repository activity. Enabling
+  # the workflow through the API counts as activity and resets that clock, so the safety net
+  # never switches itself off while the docs repository is quiet. Runs whether or not the
+  # deploy hook worked.
+  keepalive:
+    name: Keep the schedule enabled
+    if: github.repository == 'notifylk/documentation'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Re-enable this workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: gh api --method PUT "repos/${REPOSITORY}/actions/workflows/daily-rebuild.yml/enable" --silent
