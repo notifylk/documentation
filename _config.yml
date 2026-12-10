@@ -17,6 +17,7 @@ exclude:
   - pnpm-lock.yaml
   - pnpm-workspace.yaml
   - tsconfig.json
+  - scripts/
   - Gemfile
   - Gemfile.lock
   - vendor/

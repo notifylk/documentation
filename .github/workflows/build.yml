@@ -43,3 +43,11 @@ jobs:
           test -s dist/pagefind/pagefind-entry.json
           test -s dist/v2/index.html
           ! grep -q "'inline-script-hashes'" dist/_headers
+
+      - name: Install Chromium for the page check
+        run: pnpm exec playwright install --with-deps chromium
+
+      # Serves dist/ with the `/*` headers from dist/_headers (including the CSP), opens
+      # every page in light and dark mode, fails on CSP violations or console errors, and
+      # runs one search.
+      - run: pnpm check:pages
