@@ -7,7 +7,7 @@
       "name": "Proprietary",
       "url": "https://www.notify.lk/terms-of-use"
     },
-    "description": "Messaging API for Notify.lk.\n\n## Beta\nAPI v2 is in beta. It is ready to build on: the endpoints, fields and\nbehaviour documented here are what the API does today, and the\n\"Compatibility\" promise below applies during the beta as it will after\nit. While in beta, v2 is enabled per account. To use it before the\npublic launch, contact support at\n[support@notify.lk](mailto:support@notify.lk) and we will turn it on for\nyour account. Notable changes are announced by email to the accounts\nthat use v2, and in this reference.\n\nIf a breaking change ever becomes unavoidable during the beta, we will\nannounce it to the accounts using v2 in advance.\n\n## Concepts\n- A **message** is one message to one recipient on one channel. Every\n  message has its own id and status you can poll.\n- A **campaign** groups the messages created by one send request (or one\n  item of a bulk request) and carries the shared fields: channel, body,\n  sender ID, client_ref, schedule.\n- Each item in the `messages` list of `POST /messages/bulk` is one body\n  for one or more recipients, not a single message: it becomes one\n  campaign, and each of its recipients becomes one message.\n\n## Channels\nEvery message and campaign has a `channel`. `sms` is currently the only\nchannel, and it is the default when a send request does not set\n`channel`. Any other value is rejected with `422 validation_failed`.\n\n`GET /messages` and `GET /campaigns` return every channel unless you\nfilter them with `?channel=`. Fields that only make sense for SMS\n(`unicode`, `segments`) are documented as such and are `null` on other\nchannels.\n\n## Compatibility\nWithin v2, changes are additive. Without a new API version, we may add:\n\n- new endpoints, and new optional request fields and query parameters;\n- new fields in response objects;\n- new values in `channel`, in message and campaign `status`, in\n  `failure_reason`, in error `code` and in an amount's `unit`;\n- new channels, whose messages and campaigns then appear in unfiltered\n  lists;\n- new webhook event types, and new fields in a webhook event or its\n  `data`.\n\nBuild your integration to ignore response fields it does not know, and\nto handle an unknown enum value gracefully (for example, treat an\nunknown message status as not final yet). Pass `channel` on lists if you\nonly want the channels you handle. Anything that would break a correct\nintegration (removing or renaming a field, changing a type or a\ndefault, making an optional field required) ships in a new API version.\n\n## Phone numbers\nAll phone numbers are E.164 formatted (`+94771234567`), in requests and\nresponses. Numbers from countries not yet supported for delivery are\nrejected with an `unsupported_destination` error — check\n`details.supported_countries`.\n\n## Address book\nSending adds each recipient to your contacts, unless you pass\n`save_contacts: false` on `POST /messages` (or on a `POST /messages/bulk`\nitem):\n\n- An unknown number becomes a new contact. With `save_contacts: false` it\n  is stored outside the address book instead: it is not listed by the\n  contacts API, in groups or exports, and \"send to all\" skips it.\n- An existing contact is used as it is. Its names and groups are not\n  changed.\n- A deleted contact is restored, as the dashboard does. It rejoins the\n  address book, or with `save_contacts: false` it is restored outside\n  it. Its names are kept; the groups it left when deleted are not.\n- A number stored by an earlier `save_contacts: false` send joins the\n  address book on a later send with `save_contacts: true` (the default),\n  or through `POST /contacts`. Another `save_contacts: false` send keeps\n  it out.\n\n`[fname]` / `[lname]` use the names on the recipient's contact in every\ncase, including a restored one.\n\nRecipients are added to the address book before the send is billed. A\nsend refused with `402 insufficient_balance` or `503` sends and bills\nnothing, but the contacts it created or restored are kept.\n\n## Statuses\nMessage: `queued` → `sent` → `delivered`, or one of the terminal failure\nstatuses `failed` and `undelivered`:\n\n- `queued`: not yet accepted by the mobile operator.\n- `sent`: the operator accepted it; waiting for its delivery report.\n- `delivered`: the operator confirmed delivery to the handset.\n- `failed`: the operator did not accept it, so it never left for the\n  handset. `error.stage` is `submission`.\n- `undelivered`: the operator accepted it, then reported that it could\n  not deliver it. `error.stage` is `delivery`.\n\nA `failed` or `undelivered` message has an `error` saying why; see the\nMessage schema. Every other message has `error: null`.\n\nCampaign: `scheduled` / `processing` / `queued` / `sent` / `failed` /\n`cancelled`. Once its messages exist, a campaign is `queued` while any of\nthem is `queued`, and `sent` once none is. Its `sent` count is the\nnumber of messages the operator accepted, whatever happened to them\nafterwards: those with status `sent`, `delivered` or `undelivered`.\n\nNew statuses may be added, for example for channels that report more\nsteps than SMS; see \"Compatibility\".\n\n## Scheduled sends\nRequests with `schedule_at` return `202` and no per-recipient messages —\nthey are created (and billed) when the schedule fires. Poll\n`GET /campaigns/{id}` until the status leaves `scheduled`, then fetch the\nmessages via `GET /messages?campaign_id=...`.\n\n`schedule_at` must be an ISO 8601 date-time with an explicit offset, such\nas `2026-07-10T15:00:00+05:30` or `2026-07-10T09:30:00Z` (fractional\nseconds are allowed). Relative values such as `tomorrow` and times\nwithout an offset are rejected. It must be in the future and within the\nscheduling window: 90 days ahead by default. The window is configured\nper server, and the `422` message for a time beyond it states the limit\nin force.\n\nNothing is billed until the schedule fires. Until then you can cancel the\ncampaign with `POST /campaigns/{id}/cancel`; a cancelled campaign is never\nsent or billed.\n\nIf the campaign cannot be sent when the schedule fires, it becomes\n`failed` without being billed, with `failure_reason`\n`insufficient_balance` (the balance does not cover it) or\n`sender_id_unavailable` (its sender ID was deactivated or withdrawn in\nthe meantime).\n\n## Errors\nEvery error response under `/v2` has the shape\n`{\"error\": {\"code\", \"message\", \"fields\"?, \"details\"?, \"request_id\", \"doc_url\"}}`.\nBranch on `code`, not on `message`. New codes may be added; handle an\nunknown code by its HTTP status. `request_id` equals the response's\n`X-Request-Id` header, and `doc_url` links to the API reference.\n\n| Status | Code | Meaning |\n| --- | --- | --- |\n| 400 | `invalid_json` | The body has a JSON `Content-Type` but cannot be parsed. Nothing is validated or sent. |\n| 400 | `invalid_idempotency_key` | The `Idempotency-Key` header is empty or too long. |\n| 400 | `bad_request` | The request could not be understood. |\n| 401 | `unauthenticated` | Missing, invalid, expired or revoked token. |\n| 402 | `insufficient_balance` | The balance cannot cover the send; see `details.required` and `details.available`. |\n| 403 | `account_inactive` | The account behind the token is inactive. |\n| 403 | `api_access_not_enabled` | API v2 is not enabled for the account behind the token yet. |\n| 403 | `insufficient_scope` | The token lacks the scope this operation needs; see `details.required_scopes` (any one of them is enough). |\n| 403 | `forbidden` | The token may not perform this action. |\n| 404 | `not_found` | Unknown path, or a resource that does not exist on your account. |\n| 405 | `method_not_allowed` | The path exists but not for this HTTP method. Any path in this reference can return it for a method it does not list, except `HEAD`, which is answered like `GET` wherever `GET` exists. The `Allow` header lists the supported methods. |\n| 409 | `idempotency_key_in_progress` | An earlier request with the same `Idempotency-Key` is still running. |\n| 409 | `idempotency_key_interrupted` | An earlier request with the same `Idempotency-Key` was interrupted after it started and its response was lost; see `details.campaign_ids` for the campaigns it created. Send anything missing with a new key. |\n| 409 | `campaign_not_cancellable` | The campaign is not a scheduled campaign that is still waiting; see `details.status`. |\n| 409 | `conflict` | The request conflicts with the resource's current state. |\n| 413 | `payload_too_large` | The request body is too large. |\n| 415 | `unsupported_media_type` | The body is not in a supported format. |\n| 422 | `validation_failed` | A field is invalid; see `fields`. |\n| 422 | `unsupported_destination` | A recipient's country is not yet supported; see `details.supported_countries`. |\n| 422 | `invalid_sender_id` | `from` is not an active sender ID on your account. |\n| 422 | `no_valid_recipients` | None of the recipients could be used. |\n| 422 | `idempotency_key_reused` | The `Idempotency-Key` was used for a different request. |\n| 429 | `rate_limited` | Rate limit exceeded; wait `Retry-After` seconds. |\n| 4xx | `http_error` | Any other client error. |\n| 500 | `server_error` | Unexpected error. Quote the `X-Request-Id` to support. |\n| 503 | `service_unavailable` | Temporarily unavailable (e.g. maintenance); honour `Retry-After` when present. A send endpoint also returns it when other sends from your account were in flight at the same moment: nothing was sent or billed, and the same request can safely be retried after `Retry-After`. |\n\nEvery operation can return `401 unauthenticated`, `403 account_inactive`,\n`429 rate_limited` and `500 server_error`, and lists them. `405` is not\nlisted on the operations: it is the answer for a method the path does\nnot have, documented once as the `MethodNotAllowed` response.\n\n`POST /messages/bulk` reports problems inside one item on that item\ninstead of failing the whole request; see that endpoint.\n\n## Idempotent sends\n`POST /messages` and `POST /messages/bulk` accept an `Idempotency-Key`\nheader (any unique string up to 255 characters, e.g. a UUID). Send the\nsame key when retrying after a timeout or network error:\n\n- A retry with the same key and the same payload never sends or bills\n  again. It returns the original status, body, `X-Request-Id` and\n  `Location`, plus an `Idempotent-Replayed: true` header.\n- Reusing a key with a different payload (or on the other send endpoint)\n  is rejected with `422 idempotency_key_reused`.\n- While the first request is still running, a retry gets\n  `409 idempotency_key_in_progress`; retry again shortly.\n- If the first request was interrupted on our side and never answered,\n  the key is not blocked for its lifetime: after a few minutes a retry\n  runs normally when that request had sent nothing, and otherwise gets\n  `409 idempotency_key_interrupted` with the campaigns it created in\n  `details.campaign_ids` (absent when they cannot be determined; check\n  `GET /messages` by `client_ref`). Send anything missing with a new key.\n- `4xx` and `503` responses never send or bill anything, so they release\n  the key and you may retry with the same key (after fixing the request,\n  for a `4xx`). Every other response, including other `5xx`, is replayed\n  for the lifetime of the key.\n- Keys are scoped to your account and expire after 24 hours.\n\n## Request IDs\nEvery response carries an `X-Request-Id` header, including errors\nreturned before authentication (`401`, the failed-authentication `429`)\nand unknown paths. Error bodies repeat it as `error.request_id`. Log it\nand quote it to support when reconciling a request. Treat it as an\nopaque string (currently a UUID); do not parse it.\n\n## Amounts\nBalances and costs are objects such as\n`{\"amount\": \"1200.50\", \"unit\": \"credit\"}`. `amount` is a decimal number\nwritten as a string, so it stays exact: parse it with a decimal type,\nnot a float, and don't assume how many decimal places it has. `unit`\nsays what the amount counts. Every amount is in `credit` today; new\nunits may be added (see \"Compatibility\").\n\n## Timestamps\nEvery timestamp in a response (`created_at`, `scheduled_at`, `sent_at`,\n`delivered_at`, ...) is ISO 8601 in UTC with a `Z` suffix, e.g.\n`2026-07-10T09:30:00Z`. Timestamps you send (`schedule_at`,\n`from_date`, `to_date`) may use any offset.\n\n## Pagination\nList endpoints are cursor-paginated. `meta.has_more` says whether\nanother page follows, and `links.next` is the absolute URL of that page\n(your query parameters plus the next cursor), or `null` on the last\npage. Follow `links.next` until it is `null`, or pass `meta.next_cursor`\nas `cursor` yourself. Cursors are opaque, URL-safe strings: don't parse\nor build them.\n\n## Ids\nResources are identified by opaque string ids with a prefix naming the\nresource: `cmp_` (campaign), `msg_` (message), `ct_` (contact),\n`grp_` (group) and `evt_` (webhook event), followed by 26 characters, e.g.\n`cmp_01JDQ3X7K9V2M8T4ZP6R0N5EWA`. Store and compare them as whole\nstrings; don't parse them or rely on their order. In a path, an id with\nthe wrong prefix or one that is not on your account gets\n`404 not_found`.\n\n## Created resources\n`201 Created` responses carry a `Location` header with the absolute URL\nof the new resource: `POST /contacts` and `POST /groups` point at the\ncontact or group, `POST /messages` at the campaign it created (also on\nits `202` for a scheduled send). `POST /messages/bulk` answers `200` and\nhas no `Location`; read each item's `campaign.id`.\n\n## Rate limiting\nEach request counts against one of three per-account buckets. The\ndefaults are:\n\n| Bucket | Operations | Requests per minute |\n| --- | --- | --- |\n| Sends | `POST /messages`, `POST /messages/bulk`, `POST /campaigns/{id}/cancel` | 120 |\n| Campaign list | `GET /campaigns` | 30 |\n| Everything else | All other operations | 120 |\n\nThe buckets are independent: sending does not use up the budget for\nreads, and the other way round. Every response to a request whose token\nauthenticated carries `X-RateLimit-Limit` and `X-RateLimit-Remaining`\nfor the bucket the request counted against (this includes `403\naccount_inactive`). Responses to requests that did not authenticate\n(`401`, and the failed-authentication `429` below) carry neither. Over\nthe limit, you get `429 rate_limited` with a `Retry-After` header\n(seconds) and `X-RateLimit-Reset` (the Unix time the bucket allows\nrequests again).\n\nFailed authentication is limited by client IP, before the token is\nchecked. Only `401` responses to requests that sent a bearer token\ncount; a request without a token never does. There are two limits per\nminute:\n\n- 20 failures with the same token from one IP. Further requests with\n  that token from that IP get `429 rate_limited`, while other tokens\n  from the same IP keep working.\n- 60 failures in total from one IP, whatever the token. Then every\n  request from that IP gets `429 rate_limited`, including requests with\n  valid tokens.\n\nBoth carry `Retry-After` and last until the minute is over. Requests\nthat authenticate never count. If you see one, check that your\nintegration is not retrying with a revoked or expired token.\n\n## Webhooks\nInstead of polling, you can have us POST events to your server. Register\none HTTPS URL in the dashboard under Settings → Webhooks and choose the\nevent types you want. The same page shows the endpoint's signing secret,\nlets you send a test event and lists recent deliveries. The request is\ndocumented under \"Webhooks\" as `events`.\n\n### Event types\n| Type | Sent when |\n| --- | --- |\n| `message.delivered` | The operator confirmed delivery to the handset. |\n| `message.undelivered` | The operator accepted the message, then reported that it could not deliver it. |\n| `message.failed` | The operator did not accept the message. |\n| `balance.low` | The balance reached one of the two low-balance thresholds: at or below 25 credits, or below 10% of the last top-up. |\n| `webhook.test` | You pressed \"Send test event\" in Settings. |\n\nOf the `message.*` and `balance.low` types, you receive only those you\nsubscribed to; a new endpoint is subscribed to all of them. There is no\nevent for a message reaching `sent`: its delivery report follows as\n`message.delivered` or `message.undelivered`. `message.*` events cover\nevery message on your account, however it was sent. This list, and the\nschemas below, cover only today's types; more will be added (see\n\"Compatibility\"). Acknowledge an event of a type you do not know with a\n`2xx` and ignore it.\n\n### Request body\nEvery request is a batch: `{\"events\": [...]}` with 1 to 100 events, each\n`{\"id\", \"type\", \"created_at\", \"data\"}`. Events in one request may have\ndifferent types.\n\n- `message.*`: `data` is the message exactly as `GET /messages/{id}`\n  returns it (the Message schema). `data.status` and `data.error` always\n  match the event's `type`, even when the message has moved on since.\n  The other fields describe the message when the request was built.\n- `balance.low`: `data` has the balance, in the same shape as\n  `GET /account` reports it, and which threshold tripped.\n- `webhook.test`: `data` carries nothing you need to read.\n\n### Delivery\n- **At least once, in any order.** The same event can arrive more than\n  once, and events can arrive in any order, within a request and across\n  requests. Deduplicate on `events[].id`, which never changes for an\n  event. A message can rarely go `undelivered` and later `delivered`,\n  when the operator first reports an unknown state and then confirms\n  delivery; `GET /messages/{id}` shows the same.\n- **Success** is any `2xx` response within 10 seconds, and it covers\n  every event in the request. Anything else is a failure: another\n  status (redirects are not followed, so a `3xx` is a failure too), a\n  timeout, a TLS or connection error. Answer quickly and do slow work\n  after responding.\n- **Latency.** An event usually reaches you 10 to 20 seconds after it\n  happens.\n- **Retries.** After a failure we pause the whole endpoint and try\n  again after 1 minute, 5 minutes, 30 minutes and 2 hours, then every\n  6 hours. A retry is a new request with a new `webhook-id`, and its\n  batch may group events differently. Events keep collecting\n  meanwhile and are sent once the endpoint answers again.\n- **Expiry.** An event not delivered within 24 hours of `created_at` is\n  dropped and never sent. Reconcile with `GET /messages` if your\n  endpoint was down for longer.\n- **Auto-disable.** An endpoint that has failed continuously for 3 days\n  is disabled and the account is emailed. A disabled endpoint collects\n  no events; re-enable it in Settings.\n- **HTTPS only.** The URL must use `https` and resolve to a public\n  address. It is checked when you save it and again before every\n  request.\n- **Source IP.** Every webhook request comes from either of these\n  static IP addresses: `52.58.66.82` or `52.58.5.45`. If you allowlist\n  source addresses, allow both. Settings → Webhooks lists them too.\n\n### Headers\n- `webhook-id`: unique per request. It identifies the request, not an\n  event: requests are batches, so deduplicate on `events[].id`. (This\n  differs from the Standard Webhooks specification, where it is the\n  event id.)\n- `webhook-timestamp`: when the request was signed, in Unix seconds.\n- `webhook-signature`: `v1,<signature>`, where `<signature>` is the\n  base64 HMAC-SHA256 of `{webhook-id}.{webhook-timestamp}.{raw body}`.\n  We send exactly one `v1,<signature>` today. As in Standard Webhooks,\n  split the header on spaces and check each entry, accepting the\n  request if any `v1` one matches, so that your code keeps working if\n  we later send several signatures during a secret rotation.\n- `User-Agent`: `Notify.lk-Webhooks/1.0`.\n- `Content-Type`: `application/json`.\n\n### Verifying a request\nThe secret looks like `whsec_` followed by base64. The HMAC key is the\ndecoded bytes of the part after `whsec_`, not the string itself.\nSignatures follow the [Standard Webhooks](https://www.standardwebhooks.com)\nspecification, so its libraries can verify our requests.\n\n1. Read the raw request body, before any JSON parsing: re-encoding the\n   JSON changes the bytes and breaks the signature.\n2. Reject the request if `webhook-timestamp` is more than 5 minutes away\n   from your clock, to stop replays.\n3. Compute the base64 HMAC-SHA256 of\n   `{webhook-id}.{webhook-timestamp}.{raw body}` with the decoded key.\n4. Compare it with each `v1` signature in `webhook-signature` using a\n   constant-time comparison. Reject the request if none matches.\n\nPHP:\n\n```php\n$body = file_get_contents('php://input');\n$id = $_SERVER['HTTP_WEBHOOK_ID'];\n$timestamp = $_SERVER['HTTP_WEBHOOK_TIMESTAMP'];\n$key = base64_decode(substr($secret, strlen('whsec_')));\n$expected = base64_encode(hash_hmac('sha256', \"{$id}.{$timestamp}.{$body}\", $key, true));\n\n$signatures = explode(' ', $_SERVER['HTTP_WEBHOOK_SIGNATURE']);\n\n$valid = abs(time() - (int) $timestamp) <= 300\n    && array_filter($signatures, fn ($signature) => hash_equals(\"v1,{$expected}\", $signature)) !== [];\n```\n\nNode.js (`body` is the raw body as a `Buffer`):\n\n```js\nconst crypto = require('node:crypto');\n\nconst id = req.headers['webhook-id'];\nconst timestamp = req.headers['webhook-timestamp'];\nconst signatures = req.headers['webhook-signature'].split(' ');\nconst key = Buffer.from(secret.slice('whsec_'.length), 'base64');\nconst expected = 'v1,' + crypto.createHmac('sha256', key)\n  .update(`${id}.${timestamp}.`).update(body).digest('base64');\n\nconst valid = Math.abs(Date.now() / 1000 - Number(timestamp)) <= 300\n  && signatures.some((signature) => {\n    const a = Buffer.from(signature), b = Buffer.from(expected);\n    return a.length === b.length && crypto.timingSafeEqual(a, b);\n  });\n```\n"
+    "description": "Messaging API for Notify.lk.\n\n## Beta\nAPI v2 is in beta. It is ready to build on: the endpoints, fields and\nbehaviour documented here are what the API does today, and the\npromise in \"Compatibility\" applies during the beta as it will after\nit. While in beta, v2 is enabled per account. To use it before the\npublic launch, contact support at\n[support@notify.lk](mailto:support@notify.lk) and we will turn it on for\nyour account. Notable changes are announced by email to the accounts\nthat use v2, and in this reference.\n\nIf a breaking change ever becomes unavoidable during the beta, we will\nannounce it to the accounts using v2 in advance.\n\n## Concepts\n- A **message** is one message to one recipient on one channel. Every\n  message has its own id and status you can poll.\n- A **campaign** groups the messages created by one send request (or one\n  item of a bulk request) and carries the shared fields: channel, body,\n  sender ID, client_ref, schedule.\n- Each item in the `messages` list of `POST /messages/bulk` is one body\n  for one or more recipients, not a single message: it becomes one\n  campaign, and each of its recipients becomes one message.\n\n## Channels\nEvery message and campaign has a `channel`. `sms` is currently the only\nchannel, and it is the default when a send request does not set\n`channel`. Any other value is rejected with `422 validation_failed`.\n\n`GET /messages` and `GET /campaigns` return every channel unless you\nfilter them with `?channel=`. Fields that only make sense for SMS\n(`unicode`, `segments`) are documented as such and are `null` on other\nchannels.\n\n## Compatibility\nWithin v2, changes are additive. Without a new API version, we may add:\n\n- new endpoints, and new optional request fields and query parameters;\n- new fields in response objects;\n- new values in `channel`, in message and campaign `status`, in\n  `failure_reason`, in error `code` and in an amount's `unit`;\n- new channels, whose messages and campaigns then appear in unfiltered\n  lists;\n- new webhook event types, and new fields in a webhook event or its\n  `data`.\n\nBuild your integration to ignore response fields it does not know, and\nto handle an unknown enum value gracefully (for example, treat an\nunknown message status as not final yet). Pass `channel` on lists if you\nonly want the channels you handle. Anything that would break a correct\nintegration (removing or renaming a field, changing a type or a\ndefault, making an optional field required) ships in a new API version.\n\n## Phone numbers\nAll phone numbers are E.164 formatted (`+94771234567`), in requests and\nresponses. Numbers from countries not yet supported for delivery are\nrejected with an `unsupported_destination` error — check\n`details.supported_countries`.\n\n## Address book\nSending adds each recipient to your contacts, unless you pass\n`save_contacts: false` on `POST /messages` (or on a `POST /messages/bulk`\nitem):\n\n- An unknown number becomes a new contact. With `save_contacts: false` it\n  is stored outside the address book instead: it is not listed by the\n  contacts API, in groups or exports, and \"send to all\" skips it.\n- An existing contact is used as it is. Its names and groups are not\n  changed.\n- A deleted contact is restored, as the dashboard does. It rejoins the\n  address book, or with `save_contacts: false` it is restored outside\n  it. Its names are kept; the groups it left when deleted are not.\n- A number stored by an earlier `save_contacts: false` send joins the\n  address book on a later send with `save_contacts: true` (the default),\n  or through `POST /contacts`. Another `save_contacts: false` send keeps\n  it out.\n\n`[fname]` / `[lname]` use the names on the recipient's contact in every\ncase, including a restored one.\n\nRecipients are added to the address book before the send is billed. A\nsend refused with `402 insufficient_balance` or `503` sends and bills\nnothing, but the contacts it created or restored are kept.\n\n## Statuses\nMessage: `queued` → `sent` → `delivered`, or one of the terminal failure\nstatuses `failed` and `undelivered`:\n\n- `queued`: not yet accepted by the mobile operator.\n- `sent`: the operator accepted it; waiting for its delivery report.\n- `delivered`: the operator confirmed delivery to the handset.\n- `failed`: the operator did not accept it, so it never left for the\n  handset. `error.stage` is `submission`.\n- `undelivered`: the operator accepted it, then reported that it could\n  not deliver it. `error.stage` is `delivery`.\n\nA `failed` or `undelivered` message has an `error` saying why; see the\nMessage schema. Every other message has `error: null`.\n\nCampaign: `scheduled` / `processing` / `queued` / `sent` / `failed` /\n`cancelled`. Once its messages exist, a campaign is `queued` while any of\nthem is `queued`, and `sent` once none is. Its `sent` count is the\nnumber of messages the operator accepted, whatever happened to them\nafterwards: those with status `sent`, `delivered` or `undelivered`.\n\nNew statuses may be added, for example for channels that report more\nsteps than SMS; see \"Compatibility\".\n\n## Scheduled sends\nRequests with `schedule_at` return `202` and no per-recipient messages —\nthey are created (and billed) when the schedule fires. Poll\n`GET /campaigns/{id}` until the status leaves `scheduled`, then fetch the\nmessages via `GET /messages?campaign_id=...`.\n\n`schedule_at` must be an ISO 8601 date-time with an explicit offset, such\nas `2026-07-10T15:00:00+05:30` or `2026-07-10T09:30:00Z` (fractional\nseconds are allowed). Relative values such as `tomorrow` and times\nwithout an offset are rejected. It must be in the future and within the\nscheduling window: 90 days ahead by default. The window is configured\nper server, and the `422` message for a time beyond it states the limit\nin force.\n\nNothing is billed until the schedule fires. Until then you can cancel the\ncampaign with `POST /campaigns/{id}/cancel`; a cancelled campaign is never\nsent or billed.\n\nIf the campaign cannot be sent when the schedule fires, it becomes\n`failed` without being billed, with `failure_reason`\n`insufficient_balance` (the balance does not cover it) or\n`sender_id_unavailable` (its sender ID was deactivated or withdrawn in\nthe meantime).\n\n## Errors\nEvery error response under `/v2` has the shape\n`{\"error\": {\"code\", \"message\", \"fields\"?, \"details\"?, \"request_id\", \"doc_url\"}}`.\nBranch on `code`, not on `message`. New codes may be added; handle an\nunknown code by its HTTP status. `request_id` equals the response's\n`X-Request-Id` header, and `doc_url` links to the API reference.\n\n| Status | Code | Meaning |\n| --- | --- | --- |\n| 400 | `invalid_json` | The body has a JSON `Content-Type` but cannot be parsed. Nothing is validated or sent. |\n| 400 | `invalid_idempotency_key` | The `Idempotency-Key` header is empty or too long. |\n| 400 | `bad_request` | The request could not be understood. |\n| 401 | `unauthenticated` | Missing, invalid, expired or revoked token. |\n| 402 | `insufficient_balance` | The balance cannot cover the send; see `details.required` and `details.available`. |\n| 403 | `account_inactive` | The account behind the token is inactive. |\n| 403 | `api_access_not_enabled` | API v2 is not enabled for the account behind the token yet. |\n| 403 | `insufficient_scope` | The token lacks the scope this operation needs; see `details.required_scopes` (any one of them is enough). |\n| 403 | `forbidden` | The token may not perform this action. |\n| 404 | `not_found` | Unknown path, or a resource that does not exist on your account. |\n| 405 | `method_not_allowed` | The path exists but not for this HTTP method. Any path in this reference can return it for a method it does not list, except `HEAD`, which is answered like `GET` wherever `GET` exists. The `Allow` header lists the supported methods. |\n| 409 | `idempotency_key_in_progress` | An earlier request with the same `Idempotency-Key` is still running. |\n| 409 | `idempotency_key_interrupted` | An earlier request with the same `Idempotency-Key` was interrupted after it started and its response was lost; see `details.campaign_ids` for the campaigns it created. Send anything missing with a new key. |\n| 409 | `campaign_not_cancellable` | The campaign is not a scheduled campaign that is still waiting; see `details.status`. |\n| 409 | `conflict` | The request conflicts with the resource's current state. |\n| 413 | `payload_too_large` | The request body is too large. |\n| 415 | `unsupported_media_type` | The body is not in a supported format. |\n| 422 | `validation_failed` | A field is invalid; see `fields`. |\n| 422 | `unsupported_destination` | A recipient's country is not yet supported; see `details.supported_countries`. |\n| 422 | `invalid_sender_id` | `from` is not an active sender ID on your account. |\n| 422 | `no_valid_recipients` | None of the recipients could be used. |\n| 422 | `idempotency_key_reused` | The `Idempotency-Key` was used for a different request. |\n| 429 | `rate_limited` | Rate limit exceeded; wait `Retry-After` seconds. |\n| 4xx | `http_error` | Any other client error. |\n| 500 | `server_error` | Unexpected error. Quote the `X-Request-Id` to support. |\n| 503 | `service_unavailable` | Temporarily unavailable (e.g. maintenance); honour `Retry-After` when present. A send endpoint also returns it when other sends from your account were in flight at the same moment: nothing was sent or billed, and the same request can safely be retried after `Retry-After`. |\n\nEvery operation can return `401 unauthenticated`, `403 account_inactive`,\n`429 rate_limited` and `500 server_error`, and lists them. `405` is not\nlisted on the operations: it is the answer for a method the path does\nnot have, documented once as the `MethodNotAllowed` response.\n\n`POST /messages/bulk` reports problems inside one item on that item\ninstead of failing the whole request; see that endpoint.\n\n## Idempotent sends\n`POST /messages` and `POST /messages/bulk` accept an `Idempotency-Key`\nheader (any unique string up to 255 characters, e.g. a UUID). Send the\nsame key when retrying after a timeout or network error:\n\n- A retry with the same key and the same payload never sends or bills\n  again. It returns the original status, body, `X-Request-Id` and\n  `Location`, plus an `Idempotent-Replayed: true` header.\n- Reusing a key with a different payload (or on the other send endpoint)\n  is rejected with `422 idempotency_key_reused`.\n- While the first request is still running, a retry gets\n  `409 idempotency_key_in_progress`; retry again shortly.\n- If the first request was interrupted on our side and never answered,\n  the key is not blocked for its lifetime: after a few minutes a retry\n  runs normally when that request had sent nothing, and otherwise gets\n  `409 idempotency_key_interrupted` with the campaigns it created in\n  `details.campaign_ids` (absent when they cannot be determined; check\n  `GET /messages` by `client_ref`). Send anything missing with a new key.\n- `4xx` and `503` responses never send or bill anything, so they release\n  the key and you may retry with the same key (after fixing the request,\n  for a `4xx`). Every other response, including other `5xx`, is replayed\n  for the lifetime of the key.\n- Keys are scoped to your account and expire after 24 hours.\n\n## Request IDs\nEvery response carries an `X-Request-Id` header, including errors\nreturned before authentication (`401`, the failed-authentication `429`)\nand unknown paths. Error bodies repeat it as `error.request_id`. Log it\nand quote it to support when reconciling a request. Treat it as an\nopaque string (currently a UUID); do not parse it.\n\n## Amounts\nBalances and costs are objects such as\n`{\"amount\": \"1200.50\", \"unit\": \"credit\"}`. `amount` is a decimal number\nwritten as a string, so it stays exact: parse it with a decimal type,\nnot a float, and don't assume how many decimal places it has. `unit`\nsays what the amount counts. Every amount is in `credit` today; new\nunits may be added (see \"Compatibility\").\n\n## Timestamps\nEvery timestamp in a response (`created_at`, `scheduled_at`, `sent_at`,\n`delivered_at`, ...) is ISO 8601 in UTC with a `Z` suffix, e.g.\n`2026-07-10T09:30:00Z`. Timestamps you send (`schedule_at`,\n`from_date`, `to_date`) may use any offset.\n\n## Pagination\nList endpoints are cursor-paginated. `meta.has_more` says whether\nanother page follows, and `links.next` is the absolute URL of that page\n(your query parameters plus the next cursor), or `null` on the last\npage. Follow `links.next` until it is `null`, or pass `meta.next_cursor`\nas `cursor` yourself. Cursors are opaque, URL-safe strings: don't parse\nor build them.\n\n## Ids\nResources are identified by opaque string ids with a prefix naming the\nresource: `cmp_` (campaign), `msg_` (message), `ct_` (contact),\n`grp_` (group) and `evt_` (webhook event), followed by 26 characters, e.g.\n`cmp_01JDQ3X7K9V2M8T4ZP6R0N5EWA`. Store and compare them as whole\nstrings; don't parse them or rely on their order. In a path, an id with\nthe wrong prefix or one that is not on your account gets\n`404 not_found`.\n\n## Created resources\n`201 Created` responses carry a `Location` header with the absolute URL\nof the new resource: `POST /contacts` and `POST /groups` point at the\ncontact or group, `POST /messages` at the campaign it created (also on\nits `202` for a scheduled send). `POST /messages/bulk` answers `200` and\nhas no `Location`; read each item's `campaign.id`.\n\n## Rate limiting\nEach request counts against one of three per-account buckets. The\ndefaults are:\n\n| Bucket | Operations | Requests per minute |\n| --- | --- | --- |\n| Sends | `POST /messages`, `POST /messages/bulk`, `POST /campaigns/{id}/cancel` | 120 |\n| Campaign list | `GET /campaigns` | 30 |\n| Everything else | All other operations | 120 |\n\nThe buckets are independent: sending does not use up the budget for\nreads, and the other way round. Every response to a request whose token\nauthenticated carries `X-RateLimit-Limit` and `X-RateLimit-Remaining`\nfor the bucket the request counted against (this includes `403\naccount_inactive`). Responses to requests that did not authenticate\n(`401`, and the `429` for failed authentication) carry neither. Over\nthe limit, you get `429 rate_limited` with a `Retry-After` header\n(seconds) and `X-RateLimit-Reset` (the Unix time the bucket allows\nrequests again).\n\nFailed authentication is limited by client IP, before the token is\nchecked. Only `401` responses to requests that sent a bearer token\ncount; a request without a token never does. There are two limits per\nminute:\n\n- 20 failures with the same token from one IP. Further requests with\n  that token from that IP get `429 rate_limited`, while other tokens\n  from the same IP keep working.\n- 60 failures in total from one IP, whatever the token. Then every\n  request from that IP gets `429 rate_limited`, including requests with\n  valid tokens.\n\nBoth carry `Retry-After` and last until the minute is over. Requests\nthat authenticate never count. If you see one, check that your\nintegration is not retrying with a revoked or expired token.\n\n## Webhooks\nInstead of polling, you can have us POST events to your server. Register\none HTTPS URL in the dashboard under Settings → Webhooks and choose the\nevent types you want. The same page shows the endpoint's signing secret,\nlets you send a test event and lists recent deliveries. The request is\ndocumented under \"Webhooks\" as `events`.\n\n### Event types\n| Type | Sent when |\n| --- | --- |\n| `message.delivered` | The operator confirmed delivery to the handset. |\n| `message.undelivered` | The operator accepted the message, then reported that it could not deliver it. |\n| `message.failed` | The operator did not accept the message. |\n| `balance.low` | The balance reached one of the two low-balance thresholds: at or below 25 credits, or below 10% of the last top-up. |\n| `webhook.test` | You pressed \"Send test event\" in Settings. |\n\nOf the `message.*` and `balance.low` types, you receive only those you\nsubscribed to; a new endpoint is subscribed to all of them. There is no\nevent for a message reaching `sent`: its delivery report follows as\n`message.delivered` or `message.undelivered`. `message.*` events cover\nevery message on your account, however it was sent. This list, and the\nevent schemas of the `events` webhook, cover only today's types; more\nwill be added (see \"Compatibility\"). Acknowledge an event of a type you\ndo not know with a `2xx` and ignore it.\n\n### Request body\nEvery request is a batch: `{\"events\": [...]}` with 1 to 100 events, each\n`{\"id\", \"type\", \"created_at\", \"data\"}`. Events in one request may have\ndifferent types.\n\n- `message.*`: `data` is the message exactly as `GET /messages/{id}`\n  returns it (the Message schema). `data.status` and `data.error` always\n  match the event's `type`, even when the message has moved on since.\n  The other fields describe the message when the request was built.\n- `balance.low`: `data` has the balance, in the same shape as\n  `GET /account` reports it, and which threshold tripped.\n- `webhook.test`: `data` carries nothing you need to read.\n\n### Delivery\n- **At least once, in any order.** The same event can arrive more than\n  once, and events can arrive in any order, within a request and across\n  requests. Deduplicate on `events[].id`, which never changes for an\n  event. A message can rarely go `undelivered` and later `delivered`,\n  when the operator first reports an unknown state and then confirms\n  delivery; `GET /messages/{id}` shows the same.\n- **Success** is any `2xx` response within 10 seconds, and it covers\n  every event in the request. Anything else is a failure: another\n  status (redirects are not followed, so a `3xx` is a failure too), a\n  timeout, a TLS or connection error. Answer quickly and do slow work\n  after responding.\n- **Latency.** An event usually reaches you 10 to 20 seconds after it\n  happens.\n- **Retries.** After a failure we pause the whole endpoint and try\n  again after 1 minute, 5 minutes, 30 minutes and 2 hours, then every\n  6 hours. A retry is a new request with a new `webhook-id`, and its\n  batch may group events differently. Events keep collecting\n  meanwhile and are sent once the endpoint answers again.\n- **Expiry.** An event not delivered within 24 hours of `created_at` is\n  dropped and never sent. Reconcile with `GET /messages` if your\n  endpoint was down for longer.\n- **Auto-disable.** An endpoint that has failed continuously for 3 days\n  is disabled and the account is emailed. A disabled endpoint collects\n  no events; re-enable it in Settings.\n- **HTTPS only.** The URL must use `https` and resolve to a public\n  address. It is checked when you save it and again before every\n  request.\n- **Source IP.** Every webhook request comes from either of these\n  static IP addresses: `52.58.66.82` or `52.58.5.45`. If you allowlist\n  source addresses, allow both. Settings → Webhooks lists them too.\n\n### Headers\n- `webhook-id`: unique per request. It identifies the request, not an\n  event: requests are batches, so deduplicate on `events[].id`. (This\n  differs from the Standard Webhooks specification, where it is the\n  event id.)\n- `webhook-timestamp`: when the request was signed, in Unix seconds.\n- `webhook-signature`: `v1,<signature>`, where `<signature>` is the\n  base64 HMAC-SHA256 of `{webhook-id}.{webhook-timestamp}.{raw body}`.\n  We send exactly one `v1,<signature>` today. As in Standard Webhooks,\n  split the header on spaces and check each entry, accepting the\n  request if any `v1` one matches, so that your code keeps working if\n  we later send several signatures during a secret rotation.\n- `User-Agent`: `Notify.lk-Webhooks/1.0`.\n- `Content-Type`: `application/json`.\n\n### Verifying a request\nThe secret looks like `whsec_` followed by base64. The HMAC key is the\ndecoded bytes of the part after `whsec_`, not the string itself.\nSignatures follow the [Standard Webhooks](https://www.standardwebhooks.com)\nspecification, so its libraries can verify our requests.\n\n1. Read the raw request body, before any JSON parsing: re-encoding the\n   JSON changes the bytes and breaks the signature.\n2. Reject the request if `webhook-timestamp` is more than 5 minutes away\n   from your clock, to stop replays.\n3. Compute the base64 HMAC-SHA256 of\n   `{webhook-id}.{webhook-timestamp}.{raw body}` with the decoded key.\n4. Compare it with each `v1` signature in `webhook-signature` using a\n   constant-time comparison. Reject the request if none matches.\n\nPHP:\n\n```php\n$body = file_get_contents('php://input');\n$id = $_SERVER['HTTP_WEBHOOK_ID'];\n$timestamp = $_SERVER['HTTP_WEBHOOK_TIMESTAMP'];\n$key = base64_decode(substr($secret, strlen('whsec_')));\n$expected = base64_encode(hash_hmac('sha256', \"{$id}.{$timestamp}.{$body}\", $key, true));\n\n$signatures = explode(' ', $_SERVER['HTTP_WEBHOOK_SIGNATURE']);\n\n$valid = abs(time() - (int) $timestamp) <= 300\n    && array_filter($signatures, fn ($signature) => hash_equals(\"v1,{$expected}\", $signature)) !== [];\n```\n\nNode.js (`body` is the raw body as a `Buffer`):\n\n```js\nconst crypto = require('node:crypto');\n\nconst id = req.headers['webhook-id'];\nconst timestamp = req.headers['webhook-timestamp'];\nconst signatures = req.headers['webhook-signature'].split(' ');\nconst key = Buffer.from(secret.slice('whsec_'.length), 'base64');\nconst expected = 'v1,' + crypto.createHmac('sha256', key)\n  .update(`${id}.${timestamp}.`).update(body).digest('base64');\n\nconst valid = Math.abs(Date.now() / 1000 - Number(timestamp)) <= 300\n  && signatures.some((signature) => {\n    const a = Buffer.from(signature), b = Buffer.from(expected);\n    return a.length === b.length && crypto.timingSafeEqual(a, b);\n  });\n```\n"
   },
   "servers": [
     {
@@ -57,6 +57,16 @@
             "lang": "Shell",
             "label": "curl",
             "source": "curl -X POST https://api.notify.lk/v2/messages \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\" \\\n  -H \"Content-Type: application/json\" \\\n  -H \"Idempotency-Key: 6f1c2b9e-8d4a-4f3e-9b7a-2c5d1e0f3a41\" \\\n  -d '{\n    \"from\": \"MyBrand\",\n    \"to\": [\"+94771234567\", \"+94712345678\"],\n    \"body\": \"Hello!\",\n    \"client_ref\": \"order-1234\"\n  }'\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$result = $notify->messages->send([\n    'from' => 'MyBrand',\n    'to' => ['+94771234567', '+94712345678'],\n    'body' => 'Hello!',\n    'client_ref' => 'order-1234',\n], ['idempotency_key' => '6f1c2b9e-8d4a-4f3e-9b7a-2c5d1e0f3a41']);\n\necho $result->campaign()?->id(), \"\\n\";\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nconst result = await notify.messages.send(\n  {\n    from: 'MyBrand',\n    to: ['+94771234567', '+94712345678'],\n    body: 'Hello!',\n    client_ref: 'order-1234',\n  },\n  { idempotencyKey: '6f1c2b9e-8d4a-4f3e-9b7a-2c5d1e0f3a41' },\n);\n\nconsole.log(result.campaign.id);\n"
           }
         ],
         "security": [
@@ -241,6 +251,16 @@
             "lang": "Shell",
             "label": "curl",
             "source": "curl \"https://api.notify.lk/v2/messages?status=delivered&per_page=20\" \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\"\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$messages = $notify->messages->list(['status' => 'delivered', 'per_page' => 20]);\n\nforeach ($messages->autoPaginate() as $message) {\n    echo $message->id(), ' ', $message->to(), \"\\n\";\n}\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nfor await (const message of notify.messages.list({ status: 'delivered', per_page: 20 })) {\n  console.log(message.id, message.to);\n}\n"
           }
         ],
         "security": [
@@ -361,6 +381,16 @@
             "lang": "Shell",
             "label": "curl",
             "source": "curl -X POST https://api.notify.lk/v2/messages/bulk \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\" \\\n  -H \"Content-Type: application/json\" \\\n  -H \"Idempotency-Key: 0b8e5c3a-71d2-4a9f-8e61-5f2c4d7b9a10\" \\\n  -d '{\n    \"messages\": [\n      {\n        \"from\": \"MyBrand\",\n        \"to\": \"+94771234567\",\n        \"body\": \"Your order 1234 has shipped.\",\n        \"client_ref\": \"order-1234\"\n      },\n      {\n        \"from\": \"MyBrand\",\n        \"to\": [\"+94712345678\", \"+94763456789\"],\n        \"body\": \"Your order 1235 is ready for pickup.\",\n        \"client_ref\": \"order-1235\"\n      }\n    ]\n  }'\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$result = $notify->messages->sendBulk(['messages' => [\n    [\n        'from' => 'MyBrand',\n        'to' => '+94771234567',\n        'body' => 'Your order 1234 has shipped.',\n        'client_ref' => 'order-1234',\n    ],\n    [\n        'from' => 'MyBrand',\n        'to' => ['+94712345678', '+94763456789'],\n        'body' => 'Your order 1235 is ready for pickup.',\n        'client_ref' => 'order-1235',\n    ],\n]]);\n\necho count($result->accepted()), ' accepted, ', count($result->failed()), \" failed\\n\";\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nconst result = await notify.messages.sendBulk({\n  messages: [\n    {\n      from: 'MyBrand',\n      to: '+94771234567',\n      body: 'Your order 1234 has shipped.',\n      client_ref: 'order-1234',\n    },\n    {\n      from: 'MyBrand',\n      to: ['+94712345678', '+94763456789'],\n      body: 'Your order 1235 is ready for pickup.',\n      client_ref: 'order-1235',\n    },\n  ],\n});\n\nconsole.log(result.results.map((item) => item.status));\n"
           }
         ],
         "security": [
@@ -472,6 +502,16 @@
             "lang": "Shell",
             "label": "curl",
             "source": "curl https://api.notify.lk/v2/messages/msg_01JDQ3X7KB3M8T4ZP6R0N5EWAC \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\"\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$message = $notify->messages->get('msg_01JDQ3X7KB3M8T4ZP6R0N5EWAC');\n\necho $message->status(), \"\\n\";\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nconst message = await notify.messages.get('msg_01JDQ3X7KB3M8T4ZP6R0N5EWAC');\n\nconsole.log(message.status);\n"
           }
         ],
         "security": [
@@ -546,6 +586,16 @@
             "lang": "Shell",
             "label": "curl",
             "source": "curl \"https://api.notify.lk/v2/campaigns?status=scheduled\" \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\"\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$campaigns = $notify->campaigns->list(['status' => 'scheduled']);\n\nforeach ($campaigns->autoPaginate() as $campaign) {\n    echo $campaign->id(), ' ', $campaign->scheduledAt()?->format(DATE_ATOM), \"\\n\";\n}\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nfor await (const campaign of notify.campaigns.list({ status: 'scheduled' })) {\n  console.log(campaign.id, campaign.scheduled_at);\n}\n"
           }
         ],
         "security": [
@@ -667,6 +717,16 @@
             "lang": "Shell",
             "label": "curl",
             "source": "curl https://api.notify.lk/v2/campaigns/cmp_01JDQ3X7K9V2M8T4ZP6R0N5EWA \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\"\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$campaign = $notify->campaigns->get('cmp_01JDQ3X7K9V2M8T4ZP6R0N5EWA');\n\necho $campaign->delivered(), ' of ', $campaign->recipients(), \" delivered\\n\";\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nconst campaign = await notify.campaigns.get('cmp_01JDQ3X7K9V2M8T4ZP6R0N5EWA');\n\nconsole.log(`${campaign.delivered} of ${campaign.recipients} delivered`);\n"
           }
         ],
         "security": [
@@ -741,6 +801,16 @@
             "lang": "Shell",
             "label": "curl",
             "source": "curl -X POST https://api.notify.lk/v2/campaigns/cmp_01JDQ3X7K9V2M8T4ZP6R0N5EWA/cancel \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\"\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$campaign = $notify->campaigns->cancel('cmp_01JDQ3X7K9V2M8T4ZP6R0N5EWA');\n\necho $campaign->status(), \"\\n\"; // cancelled\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nconst campaign = await notify.campaigns.cancel('cmp_01JDQ3X7K9V2M8T4ZP6R0N5EWA');\n\nconsole.log(campaign.status); // cancelled\n"
           }
         ],
         "security": [
@@ -825,6 +895,16 @@
             "lang": "Shell",
             "label": "curl",
             "source": "curl https://api.notify.lk/v2/account \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\"\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$account = $notify->account->get();\n\necho $account->balance()?->amount(), ' ', $account->balance()?->unit(), \"\\n\";\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nconst account = await notify.account.get();\n\nconsole.log(account.balance.amount, account.balance.unit);\n"
           }
         ],
         "summary": "Get the account and its balance",
@@ -884,6 +964,16 @@
             "lang": "Shell",
             "label": "curl",
             "source": "curl \"https://api.notify.lk/v2/contacts?per_page=50\" \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\"\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$contacts = $notify->contacts->list(['per_page' => 50]);\n\nforeach ($contacts->autoPaginate() as $contact) {\n    echo $contact->phoneNumber(), ' ', $contact->firstName(), \"\\n\";\n}\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nfor await (const contact of notify.contacts.list({ per_page: 50 })) {\n  console.log(contact.phone_number, contact.first_name);\n}\n"
           }
         ],
         "security": [
@@ -975,6 +1065,16 @@
             "lang": "Shell",
             "label": "curl",
             "source": "curl -X POST https://api.notify.lk/v2/contacts \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n    \"phone_number\": \"+94771234567\",\n    \"first_name\": \"Nimal\",\n    \"last_name\": \"Perera\",\n    \"email\": \"nimal@example.com\",\n    \"group_id\": \"grp_01JDQ3X7KD8M2N5P6R0T4VWXYZ\"\n  }'\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$contact = $notify->contacts->create([\n    'phone_number' => '+94771234567',\n    'first_name' => 'Nimal',\n    'last_name' => 'Perera',\n    'email' => 'nimal@example.com',\n    'group_id' => 'grp_01JDQ3X7KD8M2N5P6R0T4VWXYZ',\n]);\n\necho $contact->wasCreated() ? 'Created ' : 'Updated ', $contact->id(), \"\\n\";\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nconst contact = await notify.contacts.create({\n  phone_number: '+94771234567',\n  first_name: 'Nimal',\n  last_name: 'Perera',\n  email: 'nimal@example.com',\n  group_id: 'grp_01JDQ3X7KD8M2N5P6R0T4VWXYZ',\n});\n\nconsole.log(contact.created ? 'Created' : 'Updated', contact.id);\n"
           }
         ],
         "security": [
@@ -1082,6 +1182,16 @@
             "lang": "Shell",
             "label": "curl",
             "source": "curl https://api.notify.lk/v2/contacts/ct_01JDQ3X7KC8M2N5P6R0T4VWXYZ \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\"\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$contact = $notify->contacts->get('ct_01JDQ3X7KC8M2N5P6R0T4VWXYZ');\n\necho $contact->firstName(), ' ', $contact->phoneNumber(), \"\\n\";\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nconst contact = await notify.contacts.get('ct_01JDQ3X7KC8M2N5P6R0T4VWXYZ');\n\nconsole.log(contact.first_name, contact.phone_number);\n"
           }
         ],
         "security": [
@@ -1151,6 +1261,16 @@
             "lang": "Shell",
             "label": "curl",
             "source": "curl -X PUT https://api.notify.lk/v2/contacts/ct_01JDQ3X7KC8M2N5P6R0T4VWXYZ \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n    \"first_name\": \"Nimal\",\n    \"last_name\": \"Perera\",\n    \"email\": \"nimal@example.com\",\n    \"address\": \"12 Galle Road, Colombo 03\"\n  }'\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$contact = $notify->contacts->update('ct_01JDQ3X7KC8M2N5P6R0T4VWXYZ', [\n    'first_name' => 'Nimal',\n    'last_name' => 'Perera',\n    'email' => 'nimal@example.com',\n    'address' => '12 Galle Road, Colombo 03',\n]);\n\necho $contact->address(), \"\\n\";\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nconst contact = await notify.contacts.update('ct_01JDQ3X7KC8M2N5P6R0T4VWXYZ', {\n  first_name: 'Nimal',\n  last_name: 'Perera',\n  email: 'nimal@example.com',\n  address: '12 Galle Road, Colombo 03',\n});\n\nconsole.log(contact.address);\n"
           }
         ],
         "security": [
@@ -1235,6 +1355,16 @@
             "lang": "Shell",
             "label": "curl",
             "source": "curl -X PATCH https://api.notify.lk/v2/contacts/ct_01JDQ3X7KC8M2N5P6R0T4VWXYZ \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n    \"email\": \"nimal.perera@example.com\"\n  }'\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$contact = $notify->contacts->patch('ct_01JDQ3X7KC8M2N5P6R0T4VWXYZ', [\n    'email' => 'nimal.perera@example.com',\n]);\n\necho $contact->email(), \"\\n\";\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nconst contact = await notify.contacts.patch('ct_01JDQ3X7KC8M2N5P6R0T4VWXYZ', {\n  email: 'nimal.perera@example.com',\n});\n\nconsole.log(contact.email);\n"
           }
         ],
         "security": [
@@ -1319,6 +1449,16 @@
             "lang": "Shell",
             "label": "curl",
             "source": "curl -X DELETE https://api.notify.lk/v2/contacts/ct_01JDQ3X7KC8M2N5P6R0T4VWXYZ \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\"\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$deleted = $notify->contacts->delete('ct_01JDQ3X7KC8M2N5P6R0T4VWXYZ');\n\necho 'Deleted ', $deleted->id(), \"\\n\";\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nconst result = await notify.contacts.delete('ct_01JDQ3X7KC8M2N5P6R0T4VWXYZ');\n\nconsole.log('Deleted; X-Request-Id:', result.requestId);\n"
           }
         ],
         "security": [
@@ -1378,6 +1518,16 @@
             "lang": "Shell",
             "label": "curl",
             "source": "curl \"https://api.notify.lk/v2/groups?per_page=50\" \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\"\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$groups = $notify->groups->list(['per_page' => 50]);\n\nforeach ($groups->autoPaginate() as $group) {\n    echo $group->name(), ': ', $group->contactsCount(), \"\\n\";\n}\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nfor await (const group of notify.groups.list({ per_page: 50 })) {\n  console.log(group.name, group.contacts_count);\n}\n"
           }
         ],
         "security": [
@@ -1469,6 +1619,16 @@
             "lang": "Shell",
             "label": "curl",
             "source": "curl -X POST https://api.notify.lk/v2/groups \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n    \"name\": \"Customers\"\n  }'\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$group = $notify->groups->create(['name' => 'Customers']);\n\necho $group->id(), \"\\n\";\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nconst group = await notify.groups.create({ name: 'Customers' });\n\nconsole.log(group.id);\n"
           }
         ],
         "security": [
@@ -1554,6 +1714,16 @@
             "lang": "Shell",
             "label": "curl",
             "source": "curl https://api.notify.lk/v2/groups/grp_01JDQ3X7KD8M2N5P6R0T4VWXYZ \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\"\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$group = $notify->groups->get('grp_01JDQ3X7KD8M2N5P6R0T4VWXYZ');\n\necho $group->name(), ': ', $group->contactsCount(), \"\\n\";\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nconst group = await notify.groups.get('grp_01JDQ3X7KD8M2N5P6R0T4VWXYZ');\n\nconsole.log(group.name, group.contacts_count);\n"
           }
         ],
         "security": [
@@ -1623,6 +1793,16 @@
             "lang": "Shell",
             "label": "curl",
             "source": "curl -X PUT https://api.notify.lk/v2/groups/grp_01JDQ3X7KD8M2N5P6R0T4VWXYZ \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n    \"name\": \"VIP customers\"\n  }'\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$group = $notify->groups->update('grp_01JDQ3X7KD8M2N5P6R0T4VWXYZ', ['name' => 'VIP customers']);\n\necho $group->name(), \"\\n\";\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nconst group = await notify.groups.update('grp_01JDQ3X7KD8M2N5P6R0T4VWXYZ', { name: 'VIP customers' });\n\nconsole.log(group.name);\n"
           }
         ],
         "security": [
@@ -1706,6 +1886,16 @@
             "lang": "Shell",
             "label": "curl",
             "source": "curl -X PATCH https://api.notify.lk/v2/groups/grp_01JDQ3X7KD8M2N5P6R0T4VWXYZ \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n    \"name\": \"VIP customers\"\n  }'\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$group = $notify->groups->patch('grp_01JDQ3X7KD8M2N5P6R0T4VWXYZ', ['name' => 'VIP customers']);\n\necho $group->name(), \"\\n\";\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nconst group = await notify.groups.patch('grp_01JDQ3X7KD8M2N5P6R0T4VWXYZ', { name: 'VIP customers' });\n\nconsole.log(group.name);\n"
           }
         ],
         "security": [
@@ -1790,6 +1980,16 @@
             "lang": "Shell",
             "label": "curl",
             "source": "curl -X DELETE https://api.notify.lk/v2/groups/grp_01JDQ3X7KD8M2N5P6R0T4VWXYZ \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\"\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$deleted = $notify->groups->delete('grp_01JDQ3X7KD8M2N5P6R0T4VWXYZ');\n\necho 'Deleted ', $deleted->id(), \"\\n\";\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nconst result = await notify.groups.delete('grp_01JDQ3X7KD8M2N5P6R0T4VWXYZ');\n\nconsole.log('Deleted; X-Request-Id:', result.requestId);\n"
           }
         ],
         "security": [
