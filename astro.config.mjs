@@ -12,6 +12,13 @@ export default defineConfig({
 	// (/v1/api-endpoints/). public/_redirects relies on this.
 	trailingSlash: 'always',
 	build: { format: 'directory' },
+	vite: {
+		build: {
+			// Never inline assets as data: URIs (Vite does that below 4 KiB, e.g. small font
+			// subsets). Everything stays a file under /_astro/, so the CSP needs no `data:` fonts.
+			assetsInlineLimit: 0,
+		},
+	},
 	integrations: [
 		starlight({
 			title: 'Notify.lk Developers',
