@@ -1,0 +1,7 @@
+# Only packages published at least 14 days ago are installed (minutes).
+minimumReleaseAge: 20160
+
+# Dependencies whose install scripts may run. Anything else is skipped.
+allowBuilds:
+  esbuild: true
+  sharp: true

@@ -1,0 +1,4132 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Notify.lk API v2",
+    "version": "2.0.0",
+    "license": {
+      "name": "Proprietary",
+      "url": "https://www.notify.lk/terms-of-use"
+    },
+    "description": "Messaging API for Notify.lk.\n\n## Beta\nAPI v2 is in beta. It is ready to build on: the endpoints, fields and\nbehaviour documented here are what the API does today, and the\npromise in \"Compatibility\" applies during the beta as it will after\nit. While in beta, v2 is enabled per account. To use it before the\npublic launch, contact support at\n[support@notify.lk](mailto:support@notify.lk) and we will turn it on for\nyour account. Notable changes are announced by email to the accounts\nthat use v2, and in this reference.\n\nIf a breaking change ever becomes unavoidable during the beta, we will\nannounce it to the accounts using v2 in advance.\n\n## Concepts\n- A **message** is one message to one recipient on one channel. Every\n  message has its own id and status you can poll.\n- A **campaign** groups the messages created by one send request (or one\n  item of a bulk request) and carries the shared fields: channel, body,\n  sender ID, client_ref, schedule.\n- Each item in the `messages` list of `POST /messages/bulk` is one body\n  for one or more recipients, not a single message: it becomes one\n  campaign, and each of its recipients becomes one message.\n\n## Channels\nEvery message and campaign has a `channel`. `sms` is currently the only\nchannel, and it is the default when a send request does not set\n`channel`. Any other value is rejected with `422 validation_failed`.\n\n`GET /messages` and `GET /campaigns` return every channel unless you\nfilter them with `?channel=`. Fields that only make sense for SMS\n(`unicode`, `segments`) are documented as such and are `null` on other\nchannels.\n\n## Compatibility\nWithin v2, changes are additive. Without a new API version, we may add:\n\n- new endpoints, and new optional request fields and query parameters;\n- new fields in response objects;\n- new values in `channel`, in message and campaign `status`, in\n  `failure_reason`, in error `code` and in an amount's `unit`;\n- new channels, whose messages and campaigns then appear in unfiltered\n  lists;\n- new webhook event types, and new fields in a webhook event or its\n  `data`.\n\nBuild your integration to ignore response fields it does not know, and\nto handle an unknown enum value gracefully (for example, treat an\nunknown message status as not final yet). Pass `channel` on lists if you\nonly want the channels you handle. Anything that would break a correct\nintegration (removing or renaming a field, changing a type or a\ndefault, making an optional field required) ships in a new API version.\n\n## Phone numbers\nAll phone numbers are E.164 formatted (`+94771234567`), in requests and\nresponses. Numbers from countries not yet supported for delivery are\nrejected with an `unsupported_destination` error — check\n`details.supported_countries`.\n\n## Address book\nSending adds each recipient to your contacts, unless you pass\n`save_contacts: false` on `POST /messages` (or on a `POST /messages/bulk`\nitem):\n\n- An unknown number becomes a new contact. With `save_contacts: false` it\n  is stored outside the address book instead: it is not listed by the\n  contacts API, in groups or exports, and \"send to all\" skips it.\n- An existing contact is used as it is. Its names and groups are not\n  changed.\n- A deleted contact is restored, as the dashboard does. It rejoins the\n  address book, or with `save_contacts: false` it is restored outside\n  it. Its names are kept; the groups it left when deleted are not.\n- A number stored by an earlier `save_contacts: false` send joins the\n  address book on a later send with `save_contacts: true` (the default),\n  or through `POST /contacts`. Another `save_contacts: false` send keeps\n  it out.\n\n`[fname]` / `[lname]` use the names on the recipient's contact in every\ncase, including a restored one.\n\nRecipients are added to the address book before the send is billed. A\nsend refused with `402 insufficient_balance` or `503` sends and bills\nnothing, but the contacts it created or restored are kept.\n\n## Statuses\nMessage: `queued` → `sent` → `delivered`, or one of the terminal failure\nstatuses `failed` and `undelivered`:\n\n- `queued`: not yet accepted by the mobile operator.\n- `sent`: the operator accepted it; waiting for its delivery report.\n- `delivered`: the operator confirmed delivery to the handset.\n- `failed`: the operator did not accept it, so it never left for the\n  handset. `error.stage` is `submission`.\n- `undelivered`: the operator accepted it, then reported that it could\n  not deliver it. `error.stage` is `delivery`.\n\nA `failed` or `undelivered` message has an `error` saying why; see the\nMessage schema. Every other message has `error: null`.\n\nCampaign: `scheduled` / `processing` / `queued` / `sent` / `failed` /\n`cancelled`. Once its messages exist, a campaign is `queued` while any of\nthem is `queued`, and `sent` once none is. Its `sent` count is the\nnumber of messages the operator accepted, whatever happened to them\nafterwards: those with status `sent`, `delivered` or `undelivered`.\n\nNew statuses may be added, for example for channels that report more\nsteps than SMS; see \"Compatibility\".\n\n## Scheduled sends\nRequests with `schedule_at` return `202` and no per-recipient messages —\nthey are created (and billed) when the schedule fires. Poll\n`GET /campaigns/{id}` until the status leaves `scheduled`, then fetch the\nmessages via `GET /messages?campaign_id=...`.\n\n`schedule_at` must be an ISO 8601 date-time with an explicit offset, such\nas `2026-07-10T15:00:00+05:30` or `2026-07-10T09:30:00Z` (fractional\nseconds are allowed). Relative values such as `tomorrow` and times\nwithout an offset are rejected. It must be in the future and within the\nscheduling window: 90 days ahead by default. The window is configured\nper server, and the `422` message for a time beyond it states the limit\nin force.\n\nNothing is billed until the schedule fires. Until then you can cancel the\ncampaign with `POST /campaigns/{id}/cancel`; a cancelled campaign is never\nsent or billed.\n\nIf the campaign cannot be sent when the schedule fires, it becomes\n`failed` without being billed, with `failure_reason`\n`insufficient_balance` (the balance does not cover it) or\n`sender_id_unavailable` (its sender ID was deactivated or withdrawn in\nthe meantime).\n\n## Errors\nEvery error response under `/v2` has the shape\n`{\"error\": {\"code\", \"message\", \"fields\"?, \"details\"?, \"request_id\", \"doc_url\"}}`.\nBranch on `code`, not on `message`. New codes may be added; handle an\nunknown code by its HTTP status. `request_id` equals the response's\n`X-Request-Id` header, and `doc_url` links to the API reference.\n\n| Status | Code | Meaning |\n| --- | --- | --- |\n| 400 | `invalid_json` | The body has a JSON `Content-Type` but cannot be parsed. Nothing is validated or sent. |\n| 400 | `invalid_idempotency_key` | The `Idempotency-Key` header is empty or too long. |\n| 400 | `bad_request` | The request could not be understood. |\n| 401 | `unauthenticated` | Missing, invalid, expired or revoked token. |\n| 402 | `insufficient_balance` | The balance cannot cover the send; see `details.required` and `details.available`. |\n| 403 | `account_inactive` | The account behind the token is inactive. |\n| 403 | `api_access_not_enabled` | API v2 is not enabled for the account behind the token yet. |\n| 403 | `insufficient_scope` | The token lacks the scope this operation needs; see `details.required_scopes` (any one of them is enough). |\n| 403 | `forbidden` | The token may not perform this action. |\n| 404 | `not_found` | Unknown path, or a resource that does not exist on your account. |\n| 405 | `method_not_allowed` | The path exists but not for this HTTP method. Any path in this reference can return it for a method it does not list, except `HEAD`, which is answered like `GET` wherever `GET` exists. The `Allow` header lists the supported methods. |\n| 409 | `idempotency_key_in_progress` | An earlier request with the same `Idempotency-Key` is still running. |\n| 409 | `idempotency_key_interrupted` | An earlier request with the same `Idempotency-Key` was interrupted after it started and its response was lost; see `details.campaign_ids` for the campaigns it created. Send anything missing with a new key. |\n| 409 | `campaign_not_cancellable` | The campaign is not a scheduled campaign that is still waiting; see `details.status`. |\n| 409 | `conflict` | The request conflicts with the resource's current state. |\n| 413 | `payload_too_large` | The request body is too large. |\n| 415 | `unsupported_media_type` | The body is not in a supported format. |\n| 422 | `validation_failed` | A field is invalid; see `fields`. |\n| 422 | `unsupported_destination` | A recipient's country is not yet supported; see `details.supported_countries`. |\n| 422 | `invalid_sender_id` | `from` is not an active sender ID on your account. |\n| 422 | `no_valid_recipients` | None of the recipients could be used. |\n| 422 | `idempotency_key_reused` | The `Idempotency-Key` was used for a different request. |\n| 429 | `rate_limited` | Rate limit exceeded; wait `Retry-After` seconds. |\n| 4xx | `http_error` | Any other client error. |\n| 500 | `server_error` | Unexpected error. Quote the `X-Request-Id` to support. |\n| 503 | `service_unavailable` | Temporarily unavailable (e.g. maintenance); honour `Retry-After` when present. A send endpoint also returns it when other sends from your account were in flight at the same moment: nothing was sent or billed, and the same request can safely be retried after `Retry-After`. |\n\nEvery operation can return `401 unauthenticated`, `403 account_inactive`,\n`429 rate_limited` and `500 server_error`, and lists them. `405` is not\nlisted on the operations: it is the answer for a method the path does\nnot have, documented once as the `MethodNotAllowed` response.\n\n`POST /messages/bulk` reports problems inside one item on that item\ninstead of failing the whole request; see that endpoint.\n\n## Idempotent sends\n`POST /messages` and `POST /messages/bulk` accept an `Idempotency-Key`\nheader (any unique string up to 255 characters, e.g. a UUID). Send the\nsame key when retrying after a timeout or network error:\n\n- A retry with the same key and the same payload never sends or bills\n  again. It returns the original status, body, `X-Request-Id` and\n  `Location`, plus an `Idempotent-Replayed: true` header.\n- Reusing a key with a different payload (or on the other send endpoint)\n  is rejected with `422 idempotency_key_reused`.\n- While the first request is still running, a retry gets\n  `409 idempotency_key_in_progress`; retry again shortly.\n- If the first request was interrupted on our side and never answered,\n  the key is not blocked for its lifetime: after a few minutes a retry\n  runs normally when that request had sent nothing, and otherwise gets\n  `409 idempotency_key_interrupted` with the campaigns it created in\n  `details.campaign_ids` (absent when they cannot be determined; check\n  `GET /messages` by `client_ref`). Send anything missing with a new key.\n- `4xx` and `503` responses never send or bill anything, so they release\n  the key and you may retry with the same key (after fixing the request,\n  for a `4xx`). Every other response, including other `5xx`, is replayed\n  for the lifetime of the key.\n- Keys are scoped to your account and expire after 24 hours.\n\n## Request IDs\nEvery response carries an `X-Request-Id` header, including errors\nreturned before authentication (`401`, the failed-authentication `429`)\nand unknown paths. Error bodies repeat it as `error.request_id`. Log it\nand quote it to support when reconciling a request. Treat it as an\nopaque string (currently a UUID); do not parse it.\n\n## Amounts\nBalances and costs are objects such as\n`{\"amount\": \"1200.50\", \"unit\": \"credit\"}`. `amount` is a decimal number\nwritten as a string, so it stays exact: parse it with a decimal type,\nnot a float, and don't assume how many decimal places it has. `unit`\nsays what the amount counts. Every amount is in `credit` today; new\nunits may be added (see \"Compatibility\").\n\n## Timestamps\nEvery timestamp in a response (`created_at`, `scheduled_at`, `sent_at`,\n`delivered_at`, ...) is ISO 8601 in UTC with a `Z` suffix, e.g.\n`2026-07-10T09:30:00Z`. Timestamps you send (`schedule_at`,\n`from_date`, `to_date`) may use any offset.\n\n## Pagination\nList endpoints are cursor-paginated. `meta.has_more` says whether\nanother page follows, and `links.next` is the absolute URL of that page\n(your query parameters plus the next cursor), or `null` on the last\npage. Follow `links.next` until it is `null`, or pass `meta.next_cursor`\nas `cursor` yourself. Cursors are opaque, URL-safe strings: don't parse\nor build them.\n\n## Ids\nResources are identified by opaque string ids with a prefix naming the\nresource: `cmp_` (campaign), `msg_` (message), `ct_` (contact),\n`grp_` (group) and `evt_` (webhook event), followed by 26 characters, e.g.\n`cmp_01JDQ3X7K9V2M8T4ZP6R0N5EWA`. Store and compare them as whole\nstrings; don't parse them or rely on their order. In a path, an id with\nthe wrong prefix or one that is not on your account gets\n`404 not_found`.\n\n## Created resources\n`201 Created` responses carry a `Location` header with the absolute URL\nof the new resource: `POST /contacts` and `POST /groups` point at the\ncontact or group, `POST /messages` at the campaign it created (also on\nits `202` for a scheduled send). `POST /messages/bulk` answers `200` and\nhas no `Location`; read each item's `campaign.id`.\n\n## Rate limiting\nEach request counts against one of three per-account buckets. The\ndefaults are:\n\n| Bucket | Operations | Requests per minute |\n| --- | --- | --- |\n| Sends | `POST /messages`, `POST /messages/bulk`, `POST /campaigns/{id}/cancel` | 120 |\n| Campaign list | `GET /campaigns` | 30 |\n| Everything else | All other operations | 120 |\n\nThe buckets are independent: sending does not use up the budget for\nreads, and the other way round. Every response to a request whose token\nauthenticated carries `X-RateLimit-Limit` and `X-RateLimit-Remaining`\nfor the bucket the request counted against (this includes `403\naccount_inactive`). Responses to requests that did not authenticate\n(`401`, and the `429` for failed authentication) carry neither. Over\nthe limit, you get `429 rate_limited` with a `Retry-After` header\n(seconds) and `X-RateLimit-Reset` (the Unix time the bucket allows\nrequests again).\n\nFailed authentication is limited by client IP, before the token is\nchecked. Only `401` responses to requests that sent a bearer token\ncount; a request without a token never does. There are two limits per\nminute:\n\n- 20 failures with the same token from one IP. Further requests with\n  that token from that IP get `429 rate_limited`, while other tokens\n  from the same IP keep working.\n- 60 failures in total from one IP, whatever the token. Then every\n  request from that IP gets `429 rate_limited`, including requests with\n  valid tokens.\n\nBoth carry `Retry-After` and last until the minute is over. Requests\nthat authenticate never count. If you see one, check that your\nintegration is not retrying with a revoked or expired token.\n\n## Webhooks\nInstead of polling, you can have us POST events to your server. Register\none HTTPS URL in the dashboard under Settings → Webhooks and choose the\nevent types you want. The same page shows the endpoint's signing secret,\nlets you send a test event and lists recent deliveries. The request is\ndocumented under \"Webhooks\" as `events`.\n\n### Event types\n| Type | Sent when |\n| --- | --- |\n| `message.delivered` | The operator confirmed delivery to the handset. |\n| `message.undelivered` | The operator accepted the message, then reported that it could not deliver it. |\n| `message.failed` | The operator did not accept the message. |\n| `balance.low` | The balance reached one of the two low-balance thresholds: at or below 25 credits, or below 10% of the last top-up. |\n| `webhook.test` | You pressed \"Send test event\" in Settings. |\n\nOf the `message.*` and `balance.low` types, you receive only those you\nsubscribed to; a new endpoint is subscribed to all of them. There is no\nevent for a message reaching `sent`: its delivery report follows as\n`message.delivered` or `message.undelivered`. `message.*` events cover\nevery message on your account, however it was sent. This list, and the\nevent schemas of the `events` webhook, cover only today's types; more\nwill be added (see \"Compatibility\"). Acknowledge an event of a type you\ndo not know with a `2xx` and ignore it.\n\n### Request body\nEvery request is a batch: `{\"events\": [...]}` with 1 to 100 events, each\n`{\"id\", \"type\", \"created_at\", \"data\"}`. Events in one request may have\ndifferent types.\n\n- `message.*`: `data` is the message exactly as `GET /messages/{id}`\n  returns it (the Message schema). `data.status` and `data.error` always\n  match the event's `type`, even when the message has moved on since.\n  The other fields describe the message when the request was built.\n- `balance.low`: `data` has the balance, in the same shape as\n  `GET /account` reports it, and which threshold tripped.\n- `webhook.test`: `data` carries nothing you need to read.\n\n### Delivery\n- **At least once, in any order.** The same event can arrive more than\n  once, and events can arrive in any order, within a request and across\n  requests. Deduplicate on `events[].id`, which never changes for an\n  event. A message can rarely go `undelivered` and later `delivered`,\n  when the operator first reports an unknown state and then confirms\n  delivery; `GET /messages/{id}` shows the same.\n- **Success** is any `2xx` response within 10 seconds, and it covers\n  every event in the request. Anything else is a failure: another\n  status (redirects are not followed, so a `3xx` is a failure too), a\n  timeout, a TLS or connection error. Answer quickly and do slow work\n  after responding.\n- **Latency.** An event usually reaches you 10 to 20 seconds after it\n  happens.\n- **Retries.** After a failure we pause the whole endpoint and try\n  again after 1 minute, 5 minutes, 30 minutes and 2 hours, then every\n  6 hours. A retry is a new request with a new `webhook-id`, and its\n  batch may group events differently. Events keep collecting\n  meanwhile and are sent once the endpoint answers again.\n- **Expiry.** An event not delivered within 24 hours of `created_at` is\n  dropped and never sent. Reconcile with `GET /messages` if your\n  endpoint was down for longer.\n- **Auto-disable.** An endpoint that has failed continuously for 3 days\n  is disabled and the account is emailed. A disabled endpoint collects\n  no events; re-enable it in Settings.\n- **HTTPS only.** The URL must use `https` and resolve to a public\n  address. It is checked when you save it and again before every\n  request.\n- **Source IP.** Every webhook request comes from either of these\n  static IP addresses: `52.58.66.82` or `52.58.5.45`. If you allowlist\n  source addresses, allow both. Settings → Webhooks lists them too.\n\n### Headers\n- `webhook-id`: unique per request. It identifies the request, not an\n  event: requests are batches, so deduplicate on `events[].id`. (This\n  differs from the Standard Webhooks specification, where it is the\n  event id.)\n- `webhook-timestamp`: when the request was signed, in Unix seconds.\n- `webhook-signature`: `v1,<signature>`, where `<signature>` is the\n  base64 HMAC-SHA256 of `{webhook-id}.{webhook-timestamp}.{raw body}`.\n  We send exactly one `v1,<signature>` today. As in Standard Webhooks,\n  split the header on spaces and check each entry, accepting the\n  request if any `v1` one matches, so that your code keeps working if\n  we later send several signatures during a secret rotation.\n- `User-Agent`: `Notify.lk-Webhooks/1.0`.\n- `Content-Type`: `application/json`.\n\n### Verifying a request\nThe secret looks like `whsec_` followed by base64. The HMAC key is the\ndecoded bytes of the part after `whsec_`, not the string itself.\nSignatures follow the [Standard Webhooks](https://www.standardwebhooks.com)\nspecification, so its libraries can verify our requests.\n\n1. Read the raw request body, before any JSON parsing: re-encoding the\n   JSON changes the bytes and breaks the signature.\n2. Reject the request if `webhook-timestamp` is more than 5 minutes away\n   from your clock, to stop replays.\n3. Compute the base64 HMAC-SHA256 of\n   `{webhook-id}.{webhook-timestamp}.{raw body}` with the decoded key.\n4. Compare it with each `v1` signature in `webhook-signature` using a\n   constant-time comparison. Reject the request if none matches.\n\nPHP:\n\n```php\n$body = file_get_contents('php://input');\n$id = $_SERVER['HTTP_WEBHOOK_ID'];\n$timestamp = $_SERVER['HTTP_WEBHOOK_TIMESTAMP'];\n$key = base64_decode(substr($secret, strlen('whsec_')));\n$expected = base64_encode(hash_hmac('sha256', \"{$id}.{$timestamp}.{$body}\", $key, true));\n\n$signatures = explode(' ', $_SERVER['HTTP_WEBHOOK_SIGNATURE']);\n\n$valid = abs(time() - (int) $timestamp) <= 300\n    && array_filter($signatures, fn ($signature) => hash_equals(\"v1,{$expected}\", $signature)) !== [];\n```\n\nNode.js (`body` is the raw body as a `Buffer`):\n\n```js\nconst crypto = require('node:crypto');\n\nconst id = req.headers['webhook-id'];\nconst timestamp = req.headers['webhook-timestamp'];\nconst signatures = req.headers['webhook-signature'].split(' ');\nconst key = Buffer.from(secret.slice('whsec_'.length), 'base64');\nconst expected = 'v1,' + crypto.createHmac('sha256', key)\n  .update(`${id}.${timestamp}.`).update(body).digest('base64');\n\nconst valid = Math.abs(Date.now() / 1000 - Number(timestamp)) <= 300\n  && signatures.some((signature) => {\n    const a = Buffer.from(signature), b = Buffer.from(expected);\n    return a.length === b.length && crypto.timingSafeEqual(a, b);\n  });\n```\n"
+  },
+  "servers": [
+    {
+      "url": "https://api.notify.lk/v2"
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "Messages",
+      "description": "Send SMS and track per-recipient delivery."
+    },
+    {
+      "name": "Campaigns",
+      "description": "Aggregates over the messages of one send request, and cancelling a scheduled one."
+    },
+    {
+      "name": "Account",
+      "description": "The account and its credit balance."
+    },
+    {
+      "name": "Contacts",
+      "description": "Address book management."
+    },
+    {
+      "name": "Groups",
+      "description": "Contact groups."
+    },
+    {
+      "name": "Webhooks",
+      "description": "Events we POST to your server. See \"Webhooks\" for delivery, retries and signature verification."
+    }
+  ],
+  "paths": {
+    "/messages": {
+      "post": {
+        "tags": [
+          "Messages"
+        ],
+        "operationId": "sendMessage",
+        "x-codeSamples": [
+          {
+            "lang": "Shell",
+            "label": "curl",
+            "source": "curl -X POST https://api.notify.lk/v2/messages \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\" \\\n  -H \"Content-Type: application/json\" \\\n  -H \"Idempotency-Key: 6f1c2b9e-8d4a-4f3e-9b7a-2c5d1e0f3a41\" \\\n  -d '{\n    \"from\": \"MyBrand\",\n    \"to\": [\"+94771234567\", \"+94712345678\"],\n    \"body\": \"Hello!\",\n    \"client_ref\": \"order-1234\"\n  }'\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$result = $notify->messages->send([\n    'from' => 'MyBrand',\n    'to' => ['+94771234567', '+94712345678'],\n    'body' => 'Hello!',\n    'client_ref' => 'order-1234',\n], ['idempotency_key' => '6f1c2b9e-8d4a-4f3e-9b7a-2c5d1e0f3a41']);\n\necho $result->campaign()?->id(), \"\\n\";\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nconst result = await notify.messages.send(\n  {\n    from: 'MyBrand',\n    to: ['+94771234567', '+94712345678'],\n    body: 'Hello!',\n    client_ref: 'order-1234',\n  },\n  { idempotencyKey: '6f1c2b9e-8d4a-4f3e-9b7a-2c5d1e0f3a41' },\n);\n\nconsole.log(result.campaign.id);\n"
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "messages:send"
+            ]
+          }
+        ],
+        "summary": "Send a message to one or more recipients",
+        "description": "Counts against the sends rate-limit bucket (120 requests per minute\nby default, shared with `POST /messages/bulk`), not the budget for\nother operations.\n",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendMessageRequest"
+              },
+              "examples": {
+                "simple": {
+                  "value": {
+                    "from": "MyBrand",
+                    "to": "+94771234567",
+                    "body": "Hello!"
+                  }
+                },
+                "multiple": {
+                  "value": {
+                    "from": "MyBrand",
+                    "to": [
+                      "+94771234567",
+                      "+94712345678"
+                    ],
+                    "body": "Hello!",
+                    "client_ref": "order-1234"
+                  }
+                },
+                "scheduled": {
+                  "value": {
+                    "from": "MyBrand",
+                    "to": "+94771234567",
+                    "body": "Hello!",
+                    "schedule_at": "2026-07-10T14:30:00+05:30"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Messages created and queued for delivery.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/XRateLimitLimit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/XRateLimitRemaining"
+              },
+              "Location": {
+                "$ref": "#/components/headers/CampaignLocation"
+              },
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SendResult"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Scheduled campaign accepted; messages are created when it fires.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/XRateLimitLimit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/XRateLimitRemaining"
+              },
+              "Location": {
+                "$ref": "#/components/headers/CampaignLocation"
+              },
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SendResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "$ref": "#/components/responses/InsufficientBalance"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/IdempotencyKeyInProgress"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          },
+          "503": {
+            "description": "`service_unavailable`: other sends from your account were in\nflight at the same moment and this one could not be completed.\nNothing was sent or billed; retry the same request (with the same\n`Idempotency-Key`, if any) after `Retry-After` seconds.\n",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/XRateLimitLimit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/XRateLimitRemaining"
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "required": true,
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "service_unavailable",
+                    "message": "Another send from this account was being processed at the same time, so this one could not be completed. Nothing was sent or billed; retry the same request.",
+                    "request_id": "01a1bc72-a77a-7307-ad47-895ae96b51e4",
+                    "doc_url": "https://developer.notify.lk/v2/"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Messages"
+        ],
+        "operationId": "listMessages",
+        "x-codeSamples": [
+          {
+            "lang": "Shell",
+            "label": "curl",
+            "source": "curl \"https://api.notify.lk/v2/messages?status=delivered&per_page=20\" \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\"\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$messages = $notify->messages->list(['status' => 'delivered', 'per_page' => 20]);\n\nforeach ($messages->autoPaginate() as $message) {\n    echo $message->id(), ' ', $message->to(), \"\\n\";\n}\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nfor await (const message of notify.messages.list({ status: 'delivered', per_page: 20 })) {\n  console.log(message.id, message.to);\n}\n"
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "messages:read"
+            ]
+          }
+        ],
+        "summary": "List messages",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ChannelFilter"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/MessageStatus"
+            }
+          },
+          {
+            "name": "campaign_id",
+            "in": "query",
+            "description": "Only the messages of this campaign: its `id` as returned in\n`campaign.id` (`cmp_…`). Any other value is rejected with `422`;\nan id that is not one of your campaigns lists nothing.\n",
+            "schema": {
+              "$ref": "#/components/schemas/CampaignId"
+            }
+          },
+          {
+            "name": "client_ref",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 64
+            }
+          },
+          {
+            "$ref": "#/components/parameters/FromDate"
+          },
+          {
+            "$ref": "#/components/parameters/ToDate"
+          },
+          {
+            "$ref": "#/components/parameters/PerPage"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Messages, newest first.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/XRateLimitLimit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/XRateLimitRemaining"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "meta",
+                    "links"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Message"
+                      }
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/CursorMeta"
+                    },
+                    "links": {
+                      "$ref": "#/components/schemas/CursorLinks"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/messages/bulk": {
+      "post": {
+        "tags": [
+          "Messages"
+        ],
+        "operationId": "sendBulkMessages",
+        "x-codeSamples": [
+          {
+            "lang": "Shell",
+            "label": "curl",
+            "source": "curl -X POST https://api.notify.lk/v2/messages/bulk \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\" \\\n  -H \"Content-Type: application/json\" \\\n  -H \"Idempotency-Key: 0b8e5c3a-71d2-4a9f-8e61-5f2c4d7b9a10\" \\\n  -d '{\n    \"messages\": [\n      {\n        \"from\": \"MyBrand\",\n        \"to\": \"+94771234567\",\n        \"body\": \"Your order 1234 has shipped.\",\n        \"client_ref\": \"order-1234\"\n      },\n      {\n        \"from\": \"MyBrand\",\n        \"to\": [\"+94712345678\", \"+94763456789\"],\n        \"body\": \"Your order 1235 is ready for pickup.\",\n        \"client_ref\": \"order-1235\"\n      }\n    ]\n  }'\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$result = $notify->messages->sendBulk(['messages' => [\n    [\n        'from' => 'MyBrand',\n        'to' => '+94771234567',\n        'body' => 'Your order 1234 has shipped.',\n        'client_ref' => 'order-1234',\n    ],\n    [\n        'from' => 'MyBrand',\n        'to' => ['+94712345678', '+94763456789'],\n        'body' => 'Your order 1235 is ready for pickup.',\n        'client_ref' => 'order-1235',\n    ],\n]]);\n\necho count($result->accepted()), ' accepted, ', count($result->failed()), \" failed\\n\";\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nconst result = await notify.messages.sendBulk({\n  messages: [\n    {\n      from: 'MyBrand',\n      to: '+94771234567',\n      body: 'Your order 1234 has shipped.',\n      client_ref: 'order-1234',\n    },\n    {\n      from: 'MyBrand',\n      to: ['+94712345678', '+94763456789'],\n      body: 'Your order 1235 is ready for pickup.',\n      client_ref: 'order-1235',\n    },\n  ],\n});\n\nconsole.log(result.results.map((item) => item.status));\n"
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "messages:send"
+            ]
+          }
+        ],
+        "summary": "Send multiple messages with different bodies in one request",
+        "description": "Each item in `messages` is one body for one or more recipients. It\nbecomes one campaign, and each of its recipients becomes one message.\nItems are submitted in order and are independent: a failing item\ndoes not stop or undo the others — inspect each entry of\n`data.results`. A failed item is never sent or billed.\n\n**Whole-request errors.** Only the structure of the request is\nchecked up front, and failing it rejects the whole request with `422\nvalidation_failed` before anything is sent: `messages` missing, not a\nlist, empty or longer than 100 items; an item that is not an object;\nmore than 1000 recipients in total; or an invalid top-level field\n(`schedule_at`). The items that pass their own checks are then\nestimated against the account balance together; if they cannot be\nafforded the request fails with `402 insufficient_balance` before any\nitem is submitted.\n\n**Per-item errors.** Everything about a single item is checked on that\nitem only, with the same rules and codes as `POST /messages`. An item\nthat fails is reported as `status: failed` with an `error` (see\n`BulkItemResult.error.code`), and the other items are still sent:\n\n- `validation_failed`: a field of the item is missing or invalid, a\n  recipient is not a valid E.164 number, or the body is too long,\n  including once `[fname]` / `[lname]` are filled in. `error.fields`\n  holds the messages, keyed by the field inside the item (e.g. `body`,\n  `to.1`).\n- `invalid_sender_id`: `from` is not an active sender ID on your\n  account.\n- `unsupported_destination`: a recipient is in a country not yet\n  supported (see `error.details.supported_countries`).\n- `insufficient_balance`: the balance ran out by the time this item\n  was billed.\n- `no_valid_recipients`: none of the item's recipients could be used.\n- `service_unavailable`: other sends from your account were in flight\n  at the same moment. The item was not sent or billed and can be\n  resent as is.\n- `server_error`: an unexpected error while submitting this item. It\n  may or may not have been sent: check `GET /messages` (e.g. by\n  `client_ref`) before resending it.\n\nThe response is `200` whenever the request passes the structural\nchecks, even if every item failed. Retrying the whole request with the\nsame `Idempotency-Key` replays these results; to resend only the\nfailed items, fix them and send them in a new request with a new key.\n\nCounts against the sends rate-limit bucket (120 requests per minute\nby default, shared with `POST /messages`), however many items the\nrequest holds.\n",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendBulkRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Per-item results, one per item in request order. Returned whenever\nthe request passes the structural checks, even when some or all\nitems failed: check `status` on every entry.\n",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/XRateLimitLimit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/XRateLimitRemaining"
+              },
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "results"
+                      ],
+                      "properties": {
+                        "results": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/BulkItemResult"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "$ref": "#/components/responses/BulkInsufficientBalance"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/IdempotencyKeyInProgress"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/BulkUnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/messages/{id}": {
+      "get": {
+        "tags": [
+          "Messages"
+        ],
+        "operationId": "getMessage",
+        "x-codeSamples": [
+          {
+            "lang": "Shell",
+            "label": "curl",
+            "source": "curl https://api.notify.lk/v2/messages/msg_01JDQ3X7KB3M8T4ZP6R0N5EWAC \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\"\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$message = $notify->messages->get('msg_01JDQ3X7KB3M8T4ZP6R0N5EWAC');\n\necho $message->status(), \"\\n\";\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nconst message = await notify.messages.get('msg_01JDQ3X7KB3M8T4ZP6R0N5EWAC');\n\nconsole.log(message.status);\n"
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "messages:read"
+            ]
+          }
+        ],
+        "summary": "Get one message",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/MessageId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The message.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/XRateLimitLimit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/XRateLimitRemaining"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Message"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/campaigns": {
+      "get": {
+        "tags": [
+          "Campaigns"
+        ],
+        "operationId": "listCampaigns",
+        "x-codeSamples": [
+          {
+            "lang": "Shell",
+            "label": "curl",
+            "source": "curl \"https://api.notify.lk/v2/campaigns?status=scheduled\" \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\"\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$campaigns = $notify->campaigns->list(['status' => 'scheduled']);\n\nforeach ($campaigns->autoPaginate() as $campaign) {\n    echo $campaign->id(), ' ', $campaign->scheduledAt()?->format(DATE_ATOM), \"\\n\";\n}\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nfor await (const campaign of notify.campaigns.list({ status: 'scheduled' })) {\n  console.log(campaign.id, campaign.scheduled_at);\n}\n"
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "messages:read"
+            ]
+          }
+        ],
+        "summary": "List campaigns",
+        "description": "Counts against its own rate-limit bucket (30 requests per minute by\ndefault), because each campaign carries delivery counts. To follow a\nsingle campaign, poll `GET /campaigns/{id}` instead, which uses the\nordinary budget.\n",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ChannelFilter"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "scheduled",
+                "processing",
+                "queued",
+                "sent",
+                "failed",
+                "cancelled"
+              ]
+            }
+          },
+          {
+            "name": "client_ref",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 64
+            }
+          },
+          {
+            "$ref": "#/components/parameters/FromDate"
+          },
+          {
+            "$ref": "#/components/parameters/ToDate"
+          },
+          {
+            "$ref": "#/components/parameters/PerPage"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Campaigns, newest first.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/XRateLimitLimit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/XRateLimitRemaining"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "meta",
+                    "links"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Campaign"
+                      }
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/CursorMeta"
+                    },
+                    "links": {
+                      "$ref": "#/components/schemas/CursorLinks"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/campaigns/{id}": {
+      "get": {
+        "tags": [
+          "Campaigns"
+        ],
+        "operationId": "getCampaign",
+        "x-codeSamples": [
+          {
+            "lang": "Shell",
+            "label": "curl",
+            "source": "curl https://api.notify.lk/v2/campaigns/cmp_01JDQ3X7K9V2M8T4ZP6R0N5EWA \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\"\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$campaign = $notify->campaigns->get('cmp_01JDQ3X7K9V2M8T4ZP6R0N5EWA');\n\necho $campaign->delivered(), ' of ', $campaign->recipients(), \" delivered\\n\";\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nconst campaign = await notify.campaigns.get('cmp_01JDQ3X7K9V2M8T4ZP6R0N5EWA');\n\nconsole.log(`${campaign.delivered} of ${campaign.recipients} delivered`);\n"
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "messages:read"
+            ]
+          }
+        ],
+        "summary": "Get one campaign with aggregate counts",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CampaignId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The campaign.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/XRateLimitLimit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/XRateLimitRemaining"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Campaign"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/campaigns/{id}/cancel": {
+      "post": {
+        "tags": [
+          "Campaigns"
+        ],
+        "operationId": "cancelCampaign",
+        "x-codeSamples": [
+          {
+            "lang": "Shell",
+            "label": "curl",
+            "source": "curl -X POST https://api.notify.lk/v2/campaigns/cmp_01JDQ3X7K9V2M8T4ZP6R0N5EWA/cancel \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\"\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$campaign = $notify->campaigns->cancel('cmp_01JDQ3X7K9V2M8T4ZP6R0N5EWA');\n\necho $campaign->status(), \"\\n\"; // cancelled\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nconst campaign = await notify.campaigns.cancel('cmp_01JDQ3X7K9V2M8T4ZP6R0N5EWA');\n\nconsole.log(campaign.status); // cancelled\n"
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "messages:send"
+            ]
+          }
+        ],
+        "summary": "Cancel a scheduled campaign",
+        "description": "Cancels a campaign that is still waiting for its `schedule_at`. Its\nmessages are never created or sent. Scheduled campaigns are billed\nonly when they fire, so a cancelled campaign is never billed and\nnothing needs to be refunded.\n\nOnly a campaign with status `scheduled` can be cancelled. Any other\ncampaign (one sent immediately, or a scheduled one that is being\nprocessed, has been sent, failed or was already cancelled) gets `409\ncampaign_not_cancellable`, with its current status in\n`details.status`. A campaign that has started is `processing` from\nthat moment, even if its `scheduled_at` has not quite been reached. A\ncancel that races the schedule firing either stops the campaign or\ngets `409`: never both.\n",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CampaignId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The campaign, now `cancelled`.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/XRateLimitLimit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/XRateLimitRemaining"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Campaign"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/CampaignNotCancellable"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/account": {
+      "get": {
+        "tags": [
+          "Account"
+        ],
+        "operationId": "getAccount",
+        "x-codeSamples": [
+          {
+            "lang": "Shell",
+            "label": "curl",
+            "source": "curl https://api.notify.lk/v2/account \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\"\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$account = $notify->account->get();\n\necho $account->balance()?->amount(), ' ', $account->balance()?->unit(), \"\\n\";\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nconst account = await notify.account.get();\n\nconsole.log(account.balance.amount, account.balance.unit);\n"
+          }
+        ],
+        "summary": "Get the account and its balance",
+        "responses": {
+          "200": {
+            "description": "The account.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/XRateLimitLimit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/XRateLimitRemaining"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Account"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/contacts": {
+      "get": {
+        "tags": [
+          "Contacts"
+        ],
+        "operationId": "listContacts",
+        "x-codeSamples": [
+          {
+            "lang": "Shell",
+            "label": "curl",
+            "source": "curl \"https://api.notify.lk/v2/contacts?per_page=50\" \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\"\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$contacts = $notify->contacts->list(['per_page' => 50]);\n\nforeach ($contacts->autoPaginate() as $contact) {\n    echo $contact->phoneNumber(), ' ', $contact->firstName(), \"\\n\";\n}\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nfor await (const contact of notify.contacts.list({ per_page: 50 })) {\n  console.log(contact.phone_number, contact.first_name);\n}\n"
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "contacts:read"
+            ]
+          },
+          {
+            "bearerAuth": [
+              "contacts:write"
+            ]
+          }
+        ],
+        "summary": "List contacts",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PerPage"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Contacts, newest first.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/XRateLimitLimit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/XRateLimitRemaining"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "meta",
+                    "links"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Contact"
+                      }
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/CursorMeta"
+                    },
+                    "links": {
+                      "$ref": "#/components/schemas/CursorLinks"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Contacts"
+        ],
+        "operationId": "createContact",
+        "x-codeSamples": [
+          {
+            "lang": "Shell",
+            "label": "curl",
+            "source": "curl -X POST https://api.notify.lk/v2/contacts \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n    \"phone_number\": \"+94771234567\",\n    \"first_name\": \"Nimal\",\n    \"last_name\": \"Perera\",\n    \"email\": \"nimal@example.com\",\n    \"group_id\": \"grp_01JDQ3X7KD8M2N5P6R0T4VWXYZ\"\n  }'\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$contact = $notify->contacts->create([\n    'phone_number' => '+94771234567',\n    'first_name' => 'Nimal',\n    'last_name' => 'Perera',\n    'email' => 'nimal@example.com',\n    'group_id' => 'grp_01JDQ3X7KD8M2N5P6R0T4VWXYZ',\n]);\n\necho $contact->wasCreated() ? 'Created ' : 'Updated ', $contact->id(), \"\\n\";\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nconst contact = await notify.contacts.create({\n  phone_number: '+94771234567',\n  first_name: 'Nimal',\n  last_name: 'Perera',\n  email: 'nimal@example.com',\n  group_id: 'grp_01JDQ3X7KD8M2N5P6R0T4VWXYZ',\n});\n\nconsole.log(contact.created ? 'Created' : 'Updated', contact.id);\n"
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "contacts:write"
+            ]
+          }
+        ],
+        "summary": "Create (or upsert) a contact",
+        "description": "Contacts are unique per phone number. A new number creates a contact\n(response `201`). Posting a number that is already known updates that\ncontact and returns `200`, including when the contact was soft-deleted\n(it is restored) or stored by an earlier send with\n`save_contacts: false` (it is added to the address book).\n\nUpdating an existing contact only changes the fields you send; fields\nyou leave out keep their stored values. Send `first_name`,\n`last_name`, `email` or `address` as `null` to clear it.\n",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContactCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Existing, restored or unhidden contact updated (number already known).",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/XRateLimitLimit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/XRateLimitRemaining"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactEnvelope"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Contact created.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/XRateLimitLimit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/XRateLimitRemaining"
+              },
+              "Location": {
+                "required": true,
+                "description": "Absolute URL of the new contact, e.g. `https://api.notify.lk/v2/contacts/ct_01JDQ3X7KC8M2N5P6R0T4VWXYZ`.",
+                "schema": {
+                  "type": "string",
+                  "format": "uri"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/contacts/{id}": {
+      "get": {
+        "tags": [
+          "Contacts"
+        ],
+        "operationId": "getContact",
+        "x-codeSamples": [
+          {
+            "lang": "Shell",
+            "label": "curl",
+            "source": "curl https://api.notify.lk/v2/contacts/ct_01JDQ3X7KC8M2N5P6R0T4VWXYZ \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\"\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$contact = $notify->contacts->get('ct_01JDQ3X7KC8M2N5P6R0T4VWXYZ');\n\necho $contact->firstName(), ' ', $contact->phoneNumber(), \"\\n\";\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nconst contact = await notify.contacts.get('ct_01JDQ3X7KC8M2N5P6R0T4VWXYZ');\n\nconsole.log(contact.first_name, contact.phone_number);\n"
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "contacts:read"
+            ]
+          },
+          {
+            "bearerAuth": [
+              "contacts:write"
+            ]
+          }
+        ],
+        "summary": "Get one contact",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContactId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The contact.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/XRateLimitLimit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/XRateLimitRemaining"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Contacts"
+        ],
+        "operationId": "updateContact",
+        "x-codeSamples": [
+          {
+            "lang": "Shell",
+            "label": "curl",
+            "source": "curl -X PUT https://api.notify.lk/v2/contacts/ct_01JDQ3X7KC8M2N5P6R0T4VWXYZ \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n    \"first_name\": \"Nimal\",\n    \"last_name\": \"Perera\",\n    \"email\": \"nimal@example.com\",\n    \"address\": \"12 Galle Road, Colombo 03\"\n  }'\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$contact = $notify->contacts->update('ct_01JDQ3X7KC8M2N5P6R0T4VWXYZ', [\n    'first_name' => 'Nimal',\n    'last_name' => 'Perera',\n    'email' => 'nimal@example.com',\n    'address' => '12 Galle Road, Colombo 03',\n]);\n\necho $contact->address(), \"\\n\";\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nconst contact = await notify.contacts.update('ct_01JDQ3X7KC8M2N5P6R0T4VWXYZ', {\n  first_name: 'Nimal',\n  last_name: 'Perera',\n  email: 'nimal@example.com',\n  address: '12 Galle Road, Colombo 03',\n});\n\nconsole.log(contact.address);\n"
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "contacts:write"
+            ]
+          }
+        ],
+        "summary": "Replace a contact",
+        "description": "Full replace: `first_name`, `last_name`, `email` and `address` are all\nset from the request, and any of them you leave out are cleared\n(set to `null`). Use `PATCH` to change only some fields.\n\nTwo fields are exceptions to the full replace:\n\n- `phone_number` is optional. When omitted the number is kept (it is\n  never cleared); when provided it must not collide with another\n  contact, including a deleted contact or a send recipient stored\n  outside the address book. To bring such a number back, create a\n  contact with it (`POST /contacts`) instead.\n- `group_id` only adds the contact to that group. Its existing groups\n  are kept, and omitting `group_id` does not remove any group.\n",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContactId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContactRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated contact.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/XRateLimitLimit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/XRateLimitRemaining"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Contacts"
+        ],
+        "operationId": "patchContact",
+        "x-codeSamples": [
+          {
+            "lang": "Shell",
+            "label": "curl",
+            "source": "curl -X PATCH https://api.notify.lk/v2/contacts/ct_01JDQ3X7KC8M2N5P6R0T4VWXYZ \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n    \"email\": \"nimal.perera@example.com\"\n  }'\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$contact = $notify->contacts->patch('ct_01JDQ3X7KC8M2N5P6R0T4VWXYZ', [\n    'email' => 'nimal.perera@example.com',\n]);\n\necho $contact->email(), \"\\n\";\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nconst contact = await notify.contacts.patch('ct_01JDQ3X7KC8M2N5P6R0T4VWXYZ', {\n  email: 'nimal.perera@example.com',\n});\n\nconsole.log(contact.email);\n"
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "contacts:write"
+            ]
+          }
+        ],
+        "summary": "Partially update a contact",
+        "description": "Partial update: only the fields you send change; fields you leave out\nkeep their stored values. Send `first_name`, `last_name`, `email` or\n`address` as `null` to clear it.\n\n`phone_number`, when provided, must not collide with another contact\n(including a deleted contact or a send recipient stored outside the\naddress book); it cannot be cleared. `group_id` adds the contact to\nthat group; its existing groups are kept, and it never removes the\ncontact from a group.\n",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContactId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContactRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated contact.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/XRateLimitLimit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/XRateLimitRemaining"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Contacts"
+        ],
+        "operationId": "deleteContact",
+        "x-codeSamples": [
+          {
+            "lang": "Shell",
+            "label": "curl",
+            "source": "curl -X DELETE https://api.notify.lk/v2/contacts/ct_01JDQ3X7KC8M2N5P6R0T4VWXYZ \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\"\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$deleted = $notify->contacts->delete('ct_01JDQ3X7KC8M2N5P6R0T4VWXYZ');\n\necho 'Deleted ', $deleted->id(), \"\\n\";\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nconst result = await notify.contacts.delete('ct_01JDQ3X7KC8M2N5P6R0T4VWXYZ');\n\nconsole.log('Deleted; X-Request-Id:', result.requestId);\n"
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "contacts:write"
+            ]
+          }
+        ],
+        "summary": "Delete a contact",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContactId"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Contact deleted.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/XRateLimitLimit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/XRateLimitRemaining"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/groups": {
+      "get": {
+        "tags": [
+          "Groups"
+        ],
+        "operationId": "listGroups",
+        "x-codeSamples": [
+          {
+            "lang": "Shell",
+            "label": "curl",
+            "source": "curl \"https://api.notify.lk/v2/groups?per_page=50\" \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\"\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$groups = $notify->groups->list(['per_page' => 50]);\n\nforeach ($groups->autoPaginate() as $group) {\n    echo $group->name(), ': ', $group->contactsCount(), \"\\n\";\n}\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nfor await (const group of notify.groups.list({ per_page: 50 })) {\n  console.log(group.name, group.contacts_count);\n}\n"
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "contacts:read"
+            ]
+          },
+          {
+            "bearerAuth": [
+              "contacts:write"
+            ]
+          }
+        ],
+        "summary": "List groups",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PerPage"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Groups, newest first.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/XRateLimitLimit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/XRateLimitRemaining"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "meta",
+                    "links"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Group"
+                      }
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/CursorMeta"
+                    },
+                    "links": {
+                      "$ref": "#/components/schemas/CursorLinks"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Groups"
+        ],
+        "operationId": "createGroup",
+        "x-codeSamples": [
+          {
+            "lang": "Shell",
+            "label": "curl",
+            "source": "curl -X POST https://api.notify.lk/v2/groups \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n    \"name\": \"Customers\"\n  }'\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$group = $notify->groups->create(['name' => 'Customers']);\n\necho $group->id(), \"\\n\";\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nconst group = await notify.groups.create({ name: 'Customers' });\n\nconsole.log(group.id);\n"
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "contacts:write"
+            ]
+          }
+        ],
+        "summary": "Create a group",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GroupRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Group created.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/XRateLimitLimit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/XRateLimitRemaining"
+              },
+              "Location": {
+                "required": true,
+                "description": "Absolute URL of the new group, e.g. `https://api.notify.lk/v2/groups/grp_01JDQ3X7KD8M2N5P6R0T4VWXYZ`.",
+                "schema": {
+                  "type": "string",
+                  "format": "uri"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/groups/{id}": {
+      "get": {
+        "tags": [
+          "Groups"
+        ],
+        "operationId": "getGroup",
+        "x-codeSamples": [
+          {
+            "lang": "Shell",
+            "label": "curl",
+            "source": "curl https://api.notify.lk/v2/groups/grp_01JDQ3X7KD8M2N5P6R0T4VWXYZ \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\"\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$group = $notify->groups->get('grp_01JDQ3X7KD8M2N5P6R0T4VWXYZ');\n\necho $group->name(), ': ', $group->contactsCount(), \"\\n\";\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nconst group = await notify.groups.get('grp_01JDQ3X7KD8M2N5P6R0T4VWXYZ');\n\nconsole.log(group.name, group.contacts_count);\n"
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "contacts:read"
+            ]
+          },
+          {
+            "bearerAuth": [
+              "contacts:write"
+            ]
+          }
+        ],
+        "summary": "Get one group",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/GroupId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The group.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/XRateLimitLimit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/XRateLimitRemaining"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Groups"
+        ],
+        "operationId": "updateGroup",
+        "x-codeSamples": [
+          {
+            "lang": "Shell",
+            "label": "curl",
+            "source": "curl -X PUT https://api.notify.lk/v2/groups/grp_01JDQ3X7KD8M2N5P6R0T4VWXYZ \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n    \"name\": \"VIP customers\"\n  }'\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$group = $notify->groups->update('grp_01JDQ3X7KD8M2N5P6R0T4VWXYZ', ['name' => 'VIP customers']);\n\necho $group->name(), \"\\n\";\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nconst group = await notify.groups.update('grp_01JDQ3X7KD8M2N5P6R0T4VWXYZ', { name: 'VIP customers' });\n\nconsole.log(group.name);\n"
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "contacts:write"
+            ]
+          }
+        ],
+        "summary": "Rename a group",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/GroupId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GroupRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated group.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/XRateLimitLimit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/XRateLimitRemaining"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Groups"
+        ],
+        "operationId": "patchGroup",
+        "x-codeSamples": [
+          {
+            "lang": "Shell",
+            "label": "curl",
+            "source": "curl -X PATCH https://api.notify.lk/v2/groups/grp_01JDQ3X7KD8M2N5P6R0T4VWXYZ \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n    \"name\": \"VIP customers\"\n  }'\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$group = $notify->groups->patch('grp_01JDQ3X7KD8M2N5P6R0T4VWXYZ', ['name' => 'VIP customers']);\n\necho $group->name(), \"\\n\";\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nconst group = await notify.groups.patch('grp_01JDQ3X7KD8M2N5P6R0T4VWXYZ', { name: 'VIP customers' });\n\nconsole.log(group.name);\n"
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "contacts:write"
+            ]
+          }
+        ],
+        "summary": "Rename a group (same as PUT)",
+        "description": "Behaves exactly like `PUT /groups/{id}`: a group has only `name`, so\n`name` is required here too.\n",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/GroupId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GroupRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated group.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/XRateLimitLimit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/XRateLimitRemaining"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Groups"
+        ],
+        "operationId": "deleteGroup",
+        "x-codeSamples": [
+          {
+            "lang": "Shell",
+            "label": "curl",
+            "source": "curl -X DELETE https://api.notify.lk/v2/groups/grp_01JDQ3X7KD8M2N5P6R0T4VWXYZ \\\n  -H \"Authorization: Bearer $NOTIFY_API_TOKEN\"\n"
+          },
+          {
+            "lang": "PHP",
+            "label": "PHP",
+            "source": "$notify = new Notify\\Client(getenv('NOTIFY_API_TOKEN'));\n\n$deleted = $notify->groups->delete('grp_01JDQ3X7KD8M2N5P6R0T4VWXYZ');\n\necho 'Deleted ', $deleted->id(), \"\\n\";\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Node.js",
+            "source": "import { Notify } from 'notifylk';\n\nconst notify = new Notify({ token: process.env.NOTIFY_API_TOKEN });\n\nconst result = await notify.groups.delete('grp_01JDQ3X7KD8M2N5P6R0T4VWXYZ');\n\nconsole.log('Deleted; X-Request-Id:', result.requestId);\n"
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "contacts:write"
+            ]
+          }
+        ],
+        "summary": "Delete a group (contacts are kept)",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/GroupId"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Group deleted; its contacts remain.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/XRateLimitLimit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/XRateLimitRemaining"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    }
+  },
+  "webhooks": {
+    "events": {
+      "post": {
+        "tags": [
+          "Webhooks"
+        ],
+        "operationId": "receiveWebhookEvents",
+        "security": [],
+        "summary": "Events, POSTed to your webhook URL",
+        "description": "We send this request to the URL registered under Settings →\nWebhooks, with a batch of 1 to 100 events of the types you\nsubscribed to. See \"Webhooks\" for the event types, delivery and\nretries, and how to verify the signature before trusting the body.\n\nAnswer with any `2xx` within 10 seconds to acknowledge every event in\nthe request. Deduplicate on `events[].id`, not on `webhook-id`.\n",
+        "parameters": [
+          {
+            "name": "webhook-id",
+            "in": "header",
+            "required": true,
+            "description": "Unique per request. It identifies the request, not an event:\ndeduplicate on `events[].id`. A retry is a new request with a new\n`webhook-id`. An opaque string; do not parse it.\n",
+            "schema": {
+              "type": "string",
+              "example": "wh_01JDQ3X7KJ8M2N5P6R0T4VWXYZ"
+            }
+          },
+          {
+            "name": "webhook-timestamp",
+            "in": "header",
+            "required": true,
+            "description": "When the request was signed, in Unix seconds. Reject requests more than 5 minutes away from your clock.",
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d+$",
+              "example": "1796465730"
+            }
+          },
+          {
+            "name": "webhook-signature",
+            "in": "header",
+            "required": true,
+            "description": "`v1,` followed by the base64 HMAC-SHA256 of\n`{webhook-id}.{webhook-timestamp}.{raw body}`, keyed with the\ndecoded bytes of your `whsec_` secret. We send exactly one\n`v1,<signature>` today. As in Standard Webhooks, split the header\non spaces and check each entry, accepting the request if any `v1`\none matches, so that your code keeps working if we later send\nseveral signatures during a secret rotation. See \"Verifying a\nrequest\".\n",
+            "schema": {
+              "type": "string",
+              "example": "v1,K5oZfzN95Z9UVu1EsfQmfVNQhnkZ2pj9o9NDN/H/pI4="
+            }
+          },
+          {
+            "name": "User-Agent",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "Notify.lk-Webhooks/1.0"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookPayload"
+              },
+              "examples": {
+                "messageDelivered": {
+                  "summary": "A delivery report",
+                  "value": {
+                    "events": [
+                      {
+                        "id": "evt_01JDQ3X7KE8M2N5P6R0T4VWXYZ",
+                        "type": "message.delivered",
+                        "created_at": "2026-07-10T09:30:12Z",
+                        "data": {
+                          "id": "msg_01JDQ3X7KB3M8T4ZP6R0N5EWAC",
+                          "campaign_id": "cmp_01JDQ3X7K9V2M8T4ZP6R0N5EWA",
+                          "channel": "sms",
+                          "to": "+94771234567",
+                          "from": "MyBrand",
+                          "body": "Hello!",
+                          "unicode": false,
+                          "segments": 1,
+                          "status": "delivered",
+                          "error": null,
+                          "client_ref": "order-1234",
+                          "created_at": "2026-07-10T09:30:00Z",
+                          "sent_at": "2026-07-10T09:30:01Z",
+                          "delivered_at": "2026-07-10T09:30:09Z"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "messageFailed": {
+                  "summary": "A message the operator did not accept",
+                  "value": {
+                    "events": [
+                      {
+                        "id": "evt_01JDQ3X7KF8M2N5P6R0T4VWXYZ",
+                        "type": "message.failed",
+                        "created_at": "2026-07-10T09:30:02Z",
+                        "data": {
+                          "id": "msg_01JDQ3X7KC3M8T4ZP6R0N5EWAD",
+                          "campaign_id": "cmp_01JDQ3X7K9V2M8T4ZP6R0N5EWA",
+                          "channel": "sms",
+                          "to": "+94712345678",
+                          "from": "MyBrand",
+                          "body": "Hello!",
+                          "unicode": false,
+                          "segments": 1,
+                          "status": "failed",
+                          "error": {
+                            "stage": "submission",
+                            "code": "invalid_destination",
+                            "message": "The operator rejected the destination number as invalid.",
+                            "provider_code": "ESME_RINVDSTADR"
+                          },
+                          "client_ref": "order-1234",
+                          "created_at": "2026-07-10T09:30:00Z",
+                          "sent_at": null,
+                          "delivered_at": null
+                        }
+                      }
+                    ]
+                  }
+                },
+                "balanceLow": {
+                  "summary": "Low balance",
+                  "value": {
+                    "events": [
+                      {
+                        "id": "evt_01JDQ3X7KG8M2N5P6R0T4VWXYZ",
+                        "type": "balance.low",
+                        "created_at": "2026-07-10T09:31:00Z",
+                        "data": {
+                          "balance": {
+                            "amount": "24.50",
+                            "unit": "credit"
+                          },
+                          "threshold": "fixed"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "test": {
+                  "summary": "A test event",
+                  "value": {
+                    "events": [
+                      {
+                        "id": "evt_01JDQ3X7KH8M2N5P6R0T4VWXYZ",
+                        "type": "webhook.test",
+                        "created_at": "2026-07-10T09:32:00Z",
+                        "data": {}
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Every event in the request is delivered. The response body is\nignored.\n"
+          },
+          "default": {
+            "description": "Any other status, a redirect, a timeout (10 seconds) or a\nconnection error. The events are sent again later; see\n\"Webhooks\" for the retry schedule.\n"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "API tokens are created in the dashboard under Settings → API Keys →\n\"API v2 Access Tokens\". Each token is shown once at creation and can\nbe revoked individually. Tokens currently look like `nlk_...`. Treat\nthe whole token as an opaque string: send it unchanged as the bearer\ntoken, and don't parse it or rely on its format or length, which may\nchange.\n\n**Scopes.** A token has full access unless it is created with limited\nscopes. Each operation lists the scopes that allow it:\n\n| Scope | Grants |\n| --- | --- |\n| `messages:send` | `POST /messages`, `POST /messages/bulk`, `POST /campaigns/{id}/cancel` |\n| `messages:read` | `GET /messages`, `GET /messages/{id}`, `GET /campaigns`, `GET /campaigns/{id}` |\n| `contacts:read` | `GET` on `/contacts` and `/groups` |\n| `contacts:write` | Everything `contacts:read` grants, plus `POST`, `PUT`, `PATCH` and `DELETE` on `/contacts` and `/groups` |\n\n`GET /account` works with any token. `contacts:write` includes\n`contacts:read`. `messages:send` does not include `messages:read`, so\na token that sends and then polls delivery status needs both.\n`messages:send` covers the `sms` channel; channels added later may\nneed an additional scope. A\nrequest the token's scopes don't cover gets `403 insufficient_scope`;\n`details.required_scopes` lists the scopes that would allow it (any\none of them is enough).\n\n**Expiry.** A token can be created with an expiry (30 days, 90 days\nor 1 year) or without one. An expired token gets `401\nunauthenticated`, the same as a revoked one.\n"
+      }
+    },
+    "headers": {
+      "XRequestId": {
+        "description": "Identifier of the request, for reconciliation and support. Sent on every response, errors included, and equal to `error.request_id` in an error body. An opaque string (currently a UUID); do not parse it. A replayed idempotent response carries the id of the original request.",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "example": "01a1bc72-a77a-7307-ad47-895ae96b51e4"
+        }
+      },
+      "CampaignLocation": {
+        "description": "Absolute URL of the campaign the send created, e.g. `https://api.notify.lk/v2/campaigns/cmp_01JDQ3X7K9V2M8T4ZP6R0N5EWA`. Poll it for progress.",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uri"
+        }
+      },
+      "XRateLimitLimit": {
+        "description": "Requests per minute allowed in the rate-limit bucket this request counted against (see \"Rate limiting\").",
+        "required": true,
+        "schema": {
+          "type": "integer",
+          "example": 120
+        }
+      },
+      "XRateLimitRemaining": {
+        "description": "Requests left in that bucket in the current minute.",
+        "required": true,
+        "schema": {
+          "type": "integer",
+          "example": 119
+        }
+      },
+      "IdempotentReplayed": {
+        "description": "Present (`true`) when the response is a replay of an earlier request with the same `Idempotency-Key`.",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "true"
+          ]
+        }
+      }
+    },
+    "parameters": {
+      "CampaignId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "The campaign's `id`, as returned (`cmp_` and 26 characters). Any other value, including another resource's id, gets `404 not_found`.",
+        "schema": {
+          "$ref": "#/components/schemas/CampaignId"
+        }
+      },
+      "MessageId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "The message's `id`, as returned (`msg_` and 26 characters). Any other value, including another resource's id, gets `404 not_found`.",
+        "schema": {
+          "$ref": "#/components/schemas/MessageId"
+        }
+      },
+      "ContactId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "The contact's `id`, as returned (`ct_` and 26 characters). Any other value, including another resource's id, gets `404 not_found`.",
+        "schema": {
+          "$ref": "#/components/schemas/ContactId"
+        }
+      },
+      "GroupId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "The group's `id`, as returned (`grp_` and 26 characters). Any other value, including another resource's id, gets `404 not_found`.",
+        "schema": {
+          "$ref": "#/components/schemas/GroupId"
+        }
+      },
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": false,
+        "description": "A unique key for this send (e.g. a UUID). Retries with the same key\nand payload return the original response instead of sending and\nbilling again. Keys are scoped to your account and kept for 24 hours.\n",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "ChannelFilter": {
+        "name": "channel",
+        "in": "query",
+        "description": "Only this channel. Without it, every channel is listed; see\n\"Channels\". An unknown channel is rejected with `422`.\n",
+        "schema": {
+          "$ref": "#/components/schemas/Channel"
+        }
+      },
+      "PerPage": {
+        "name": "per_page",
+        "in": "query",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 50
+        }
+      },
+      "FromDate": {
+        "name": "from_date",
+        "in": "query",
+        "description": "Include records created at or after this point. Accepts either:\n\n- a date, `YYYY-MM-DD`, meaning the start of that day in UTC; or\n- a date-time, `YYYY-MM-DDTHH:MM:SS[.fff|.ffffff]` followed by `Z` or\n  `±HH:MM` (e.g. `2026-07-10T15:00:00+05:30` or\n  `2026-07-10T09:30:00.000Z`), used as the exact boundary.\n\nAnything else (e.g. `+0530` offsets, a missing offset, or relative\nvalues like `tomorrow`) is rejected with `422`.\n",
+        "schema": {
+          "type": "string",
+          "examples": [
+            "2026-07-10",
+            "2026-07-10T15:00:00+05:30",
+            "2026-07-10T09:30:00.000Z"
+          ]
+        }
+      },
+      "ToDate": {
+        "name": "to_date",
+        "in": "query",
+        "description": "Include records created at or before this point. Accepts either:\n\n- a date, `YYYY-MM-DD`, which includes the whole of that day in UTC\n  (up to 23:59:59); or\n- a date-time, `YYYY-MM-DDTHH:MM:SS[.fff|.ffffff]` followed by `Z` or\n  `±HH:MM` (e.g. `2026-07-10T15:00:00+05:30` or\n  `2026-07-10T09:30:00.000Z`), used as the exact boundary.\n\nAnything else (e.g. `+0530` offsets, a missing offset, or relative\nvalues like `tomorrow`) is rejected with `422`. Must not be before\n`from_date`, otherwise `422`.\n",
+        "schema": {
+          "type": "string",
+          "examples": [
+            "2026-07-10",
+            "2026-07-10T15:00:00+05:30",
+            "2026-07-10T09:30:00.000Z"
+          ]
+        }
+      },
+      "Cursor": {
+        "name": "cursor",
+        "in": "query",
+        "description": "Opaque pagination cursor from `meta.next_cursor` / `meta.prev_cursor`\n(also inside `links.next`). Pass it back unchanged on the same list.\nA cursor that is altered, truncated or was not issued by this API is\nrejected with `422 validation_failed` on `cursor`; start again from\nthe first page.\n",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "`invalid_json`: the request has a JSON `Content-Type` and a body that\ncannot be parsed. It is rejected before validation, and before an\n`Idempotency-Key` is claimed. On the send endpoints, also\n`invalid_idempotency_key`: the Idempotency-Key header is empty or\nlonger than 255 characters.\n",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestId"
+          },
+          "X-RateLimit-Limit": {
+            "$ref": "#/components/headers/XRateLimitLimit"
+          },
+          "X-RateLimit-Remaining": {
+            "$ref": "#/components/headers/XRateLimitRemaining"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "examples": {
+              "invalidJson": {
+                "value": {
+                  "error": {
+                    "code": "invalid_json",
+                    "message": "The request body is not valid JSON.",
+                    "request_id": "01a1bc72-a77a-7307-ad47-895ae96b51e4",
+                    "doc_url": "https://developer.notify.lk/v2/"
+                  }
+                }
+              },
+              "invalidIdempotencyKey": {
+                "value": {
+                  "error": {
+                    "code": "invalid_idempotency_key",
+                    "message": "The Idempotency-Key header must be a non-empty string of at most 255 characters.",
+                    "request_id": "01a1bc72-a77a-7307-ad47-895ae96b51e4",
+                    "doc_url": "https://developer.notify.lk/v2/"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "`account_inactive`: the account behind the token is inactive.\n`api_access_not_enabled`: API v2 is not enabled for the account\nbehind the token yet.\n`insufficient_scope`: the token has none of the scopes in\n`details.required_scopes`; any one of them would allow the request.\n`forbidden`: the token may not perform this action.\n",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestId"
+          },
+          "X-RateLimit-Limit": {
+            "$ref": "#/components/headers/XRateLimitLimit"
+          },
+          "X-RateLimit-Remaining": {
+            "$ref": "#/components/headers/XRateLimitRemaining"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "examples": {
+              "accountInactive": {
+                "value": {
+                  "error": {
+                    "code": "account_inactive",
+                    "message": "This account is inactive. Please contact support.",
+                    "request_id": "01a1bc72-a77a-7307-ad47-895ae96b51e4",
+                    "doc_url": "https://developer.notify.lk/v2/"
+                  }
+                }
+              },
+              "apiAccessNotEnabled": {
+                "value": {
+                  "error": {
+                    "code": "api_access_not_enabled",
+                    "message": "API v2 access is not enabled for this account. Please contact support.",
+                    "request_id": "01a1bc72-a77a-7307-ad47-895ae96b51e4",
+                    "doc_url": "https://developer.notify.lk/v2/"
+                  }
+                }
+              },
+              "insufficientScope": {
+                "value": {
+                  "error": {
+                    "code": "insufficient_scope",
+                    "message": "This API token does not have the scope required for this request: messages:send.",
+                    "request_id": "01a1bc72-a77a-7307-ad47-895ae96b51e4",
+                    "doc_url": "https://developer.notify.lk/v2/",
+                    "details": {
+                      "required_scopes": [
+                        "messages:send"
+                      ]
+                    }
+                  }
+                }
+              },
+              "forbidden": {
+                "value": {
+                  "error": {
+                    "code": "forbidden",
+                    "message": "You are not allowed to perform this action.",
+                    "request_id": "01a1bc72-a77a-7307-ad47-895ae96b51e4",
+                    "doc_url": "https://developer.notify.lk/v2/"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "PayloadTooLarge": {
+        "description": "The request body is larger than the server accepts.",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "error": {
+                "code": "payload_too_large",
+                "message": "The request body is too large.",
+                "request_id": "01a1bc72-a77a-7307-ad47-895ae96b51e4",
+                "doc_url": "https://developer.notify.lk/v2/"
+              }
+            }
+          }
+        }
+      },
+      "TooManyRequests": {
+        "description": "A rate limit was exceeded: the account's limit for this operation's\nbucket, or a limit on failed authentication (see Rate limiting).\nWait for `Retry-After` seconds before retrying.\n",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestId"
+          },
+          "Retry-After": {
+            "description": "Seconds to wait before retrying.",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          "X-RateLimit-Limit": {
+            "description": "Requests per minute allowed in this operation's bucket. Not sent when the failed-authentication limit applies.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          "X-RateLimit-Remaining": {
+            "description": "Requests left in this operation's bucket. Not sent when the failed-authentication limit applies.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          "X-RateLimit-Reset": {
+            "description": "Unix timestamp (seconds) at which the bucket allows requests again. Not sent when the failed-authentication limit applies.",
+            "schema": {
+              "type": "integer",
+              "example": 1783675860
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "error": {
+                "code": "rate_limited",
+                "message": "Too many requests. Please slow down and retry.",
+                "request_id": "01a1bc72-a77a-7307-ad47-895ae96b51e4",
+                "doc_url": "https://developer.notify.lk/v2/"
+              }
+            }
+          }
+        }
+      },
+      "ServerError": {
+        "description": "An unexpected error. The request may or may not have taken effect; quote the `X-Request-Id` to support.",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestId"
+          },
+          "X-RateLimit-Limit": {
+            "description": "Requests per minute allowed in the rate-limit bucket this request counted against. Sent when the error happened after the token authenticated.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          "X-RateLimit-Remaining": {
+            "description": "Requests left in that bucket in the current minute. Sent when the error happened after the token authenticated.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "error": {
+                "code": "server_error",
+                "message": "An unexpected error occurred. Please try again or contact support.",
+                "request_id": "01a1bc72-a77a-7307-ad47-895ae96b51e4",
+                "doc_url": "https://developer.notify.lk/v2/"
+              }
+            }
+          }
+        }
+      },
+      "BulkUnprocessableEntity": {
+        "description": "The structure of the bulk request is invalid, so nothing was sent:\n`messages` is missing, not a list, empty or too long; an item is not\nan object; the total recipient count is over the cap; or a top-level\nfield is invalid. Also `idempotency_key_reused`. Problems inside one\nitem are reported on that item in a `200` response instead.\n",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestId"
+          },
+          "X-RateLimit-Limit": {
+            "$ref": "#/components/headers/XRateLimitLimit"
+          },
+          "X-RateLimit-Remaining": {
+            "$ref": "#/components/headers/XRateLimitRemaining"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "examples": {
+              "notAnObject": {
+                "value": {
+                  "error": {
+                    "code": "validation_failed",
+                    "message": "The messages.1 item must be an object.",
+                    "request_id": "01a1bc72-a77a-7307-ad47-895ae96b51e4",
+                    "doc_url": "https://developer.notify.lk/v2/",
+                    "fields": {
+                      "messages.1": [
+                        "The messages.1 item must be an object."
+                      ]
+                    }
+                  }
+                }
+              },
+              "tooManyRecipients": {
+                "value": {
+                  "error": {
+                    "code": "validation_failed",
+                    "message": "The total recipient count across all messages must not exceed 1000 per request. Please split into multiple requests.",
+                    "request_id": "01a1bc72-a77a-7307-ad47-895ae96b51e4",
+                    "doc_url": "https://developer.notify.lk/v2/",
+                    "fields": {
+                      "messages": [
+                        "The total recipient count across all messages must not exceed 1000 per request. Please split into multiple requests."
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "IdempotencyKeyInProgress": {
+        "description": "An earlier request with the same Idempotency-Key is still being processed (`idempotency_key_in_progress`), or was interrupted after it started and its response was lost (`idempotency_key_interrupted`).",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestId"
+          },
+          "X-RateLimit-Limit": {
+            "$ref": "#/components/headers/XRateLimitLimit"
+          },
+          "X-RateLimit-Remaining": {
+            "$ref": "#/components/headers/XRateLimitRemaining"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "examples": {
+              "inProgress": {
+                "summary": "The earlier request is still running",
+                "value": {
+                  "error": {
+                    "code": "idempotency_key_in_progress",
+                    "message": "A request with this Idempotency-Key is still being processed. Retry once it has completed.",
+                    "request_id": "01a1bc72-a77a-7307-ad47-895ae96b51e4",
+                    "doc_url": "https://developer.notify.lk/v2/"
+                  }
+                }
+              },
+              "interrupted": {
+                "summary": "The earlier request was interrupted after creating a campaign",
+                "value": {
+                  "error": {
+                    "code": "idempotency_key_interrupted",
+                    "message": "The original request with this Idempotency-Key was interrupted after it started, and its response was lost. It created the campaigns listed in details.campaign_ids: check them and send anything missing with a new Idempotency-Key.",
+                    "details": {
+                      "campaign_ids": [
+                        "cmp_01JDQ3X7K9V2M8T4ZP6R0N5EWA"
+                      ]
+                    },
+                    "request_id": "01a1bc72-a77a-7307-ad47-895ae96b51e4",
+                    "doc_url": "https://developer.notify.lk/v2/"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "CampaignNotCancellable": {
+        "description": "The campaign is not a scheduled campaign that is still waiting, so it cannot be cancelled.",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestId"
+          },
+          "X-RateLimit-Limit": {
+            "$ref": "#/components/headers/XRateLimitLimit"
+          },
+          "X-RateLimit-Remaining": {
+            "$ref": "#/components/headers/XRateLimitRemaining"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "error": {
+                "code": "campaign_not_cancellable",
+                "message": "Only a scheduled campaign that has not started can be cancelled. This campaign is processing.",
+                "request_id": "01a1bc72-a77a-7307-ad47-895ae96b51e4",
+                "doc_url": "https://developer.notify.lk/v2/",
+                "details": {
+                  "status": "processing"
+                }
+              }
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "Missing, invalid, expired or revoked API token.",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "error": {
+                "code": "unauthenticated",
+                "message": "A valid API token is required. Send it as: Authorization: Bearer <token>.",
+                "request_id": "01a1bc72-a77a-7307-ad47-895ae96b51e4",
+                "doc_url": "https://developer.notify.lk/v2/"
+              }
+            }
+          }
+        }
+      },
+      "InsufficientBalance": {
+        "description": "The account balance cannot cover this request. `details.required`\nis what the request would cost and `details.available` the balance\nit was checked against, both amounts (see \"Amounts\").\n",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestId"
+          },
+          "X-RateLimit-Limit": {
+            "$ref": "#/components/headers/XRateLimitLimit"
+          },
+          "X-RateLimit-Remaining": {
+            "$ref": "#/components/headers/XRateLimitRemaining"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "error": {
+                "code": "insufficient_balance",
+                "message": "The account balance is not enough to submit this request. Please top up and try again.",
+                "details": {
+                  "required": {
+                    "amount": "3.00",
+                    "unit": "credit"
+                  },
+                  "available": {
+                    "amount": "1.00",
+                    "unit": "credit"
+                  }
+                },
+                "request_id": "01a1bc72-a77a-7307-ad47-895ae96b51e4",
+                "doc_url": "https://developer.notify.lk/v2/"
+              }
+            }
+          }
+        }
+      },
+      "BulkInsufficientBalance": {
+        "description": "The items that pass their own checks cost more, together, than the\naccount's balance. This is an estimate made before any item is\nsubmitted, so nothing was sent or billed. `details.required` is the\nestimate and `details.available` the balance, both amounts (see\n\"Amounts\").\n\nThe balance is checked again as each item is billed. If it runs out\npart-way through (for example because another request spent it), the\nrequest still returns `200`: the items billed before that point are\nsent, and each item that could no longer be paid for is reported\nwith `status: failed` and `error.code` `insufficient_balance`.\n",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestId"
+          },
+          "X-RateLimit-Limit": {
+            "$ref": "#/components/headers/XRateLimitLimit"
+          },
+          "X-RateLimit-Remaining": {
+            "$ref": "#/components/headers/XRateLimitRemaining"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "error": {
+                "code": "insufficient_balance",
+                "message": "The account balance is not enough to submit this request. Please top up and try again.",
+                "details": {
+                  "required": {
+                    "amount": "3.00",
+                    "unit": "credit"
+                  },
+                  "available": {
+                    "amount": "1.00",
+                    "unit": "credit"
+                  }
+                },
+                "request_id": "01a1bc72-a77a-7307-ad47-895ae96b51e4",
+                "doc_url": "https://developer.notify.lk/v2/"
+              }
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "The resource does not exist (or belongs to another account), the id in the path is malformed, or the path is unknown.",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestId"
+          },
+          "X-RateLimit-Limit": {
+            "description": "Requests per minute allowed in the rate-limit bucket this request counted against. Not sent for an unknown path, or for a known path with a malformed id (e.g. `/messages/anything`), since both are answered before the token is checked.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          "X-RateLimit-Remaining": {
+            "description": "Requests left in that bucket in the current minute. Not sent for an unknown path or a malformed id.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "error": {
+                "code": "not_found",
+                "message": "The requested resource was not found.",
+                "request_id": "01a1bc72-a77a-7307-ad47-895ae96b51e4",
+                "doc_url": "https://developer.notify.lk/v2/"
+              }
+            }
+          }
+        }
+      },
+      "MethodNotAllowed": {
+        "description": "The path exists, but not for this HTTP method. Not listed on the\noperations: any path in this reference returns it for a method it\ndoes not list. `HEAD` is the exception: wherever `GET` exists, `HEAD`\nis answered like `GET`, without a body. `Allow` lists the methods the\npath supports.\n",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestId"
+          },
+          "Allow": {
+            "description": "The methods the path supports, e.g. `GET, HEAD`.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "GET, HEAD"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "error": {
+                "code": "method_not_allowed",
+                "message": "This HTTP method is not supported for this endpoint. Supported methods: GET, HEAD.",
+                "request_id": "01a1bc72-a77a-7307-ad47-895ae96b51e4",
+                "doc_url": "https://developer.notify.lk/v2/"
+              }
+            }
+          }
+        }
+      },
+      "UnprocessableEntity": {
+        "description": "Validation failed, or a business rule rejected the request. `code` is\none of `validation_failed` (see `fields`), `unsupported_destination`\n(see `details.supported_countries`), `invalid_sender_id`,\n`no_valid_recipients`, or `idempotency_key_reused` (the\n`Idempotency-Key` was already used for a different request).\n\nThe body length is checked as each recipient will receive it:\n`[fname]` / `[lname]` are filled in from the recipient's contact\n(including a restored one, or one kept out of the address book), so a\nbody that fits as typed is rejected if a long name pushes it over the\nlimit.\n",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestId"
+          },
+          "X-RateLimit-Limit": {
+            "$ref": "#/components/headers/XRateLimitLimit"
+          },
+          "X-RateLimit-Remaining": {
+            "$ref": "#/components/headers/XRateLimitRemaining"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "examples": {
+              "validation": {
+                "value": {
+                  "error": {
+                    "code": "validation_failed",
+                    "message": "The to.0 field must be a valid phone number in E.164 format (e.g. +94771234567).",
+                    "request_id": "01a1bc72-a77a-7307-ad47-895ae96b51e4",
+                    "doc_url": "https://developer.notify.lk/v2/",
+                    "fields": {
+                      "to.0": [
+                        "The to.0 field must be a valid phone number in E.164 format (e.g. +94771234567)."
+                      ]
+                    }
+                  }
+                }
+              },
+              "unsupportedDestination": {
+                "value": {
+                  "error": {
+                    "code": "unsupported_destination",
+                    "message": "Destination country US is not yet supported.",
+                    "request_id": "01a1bc72-a77a-7307-ad47-895ae96b51e4",
+                    "doc_url": "https://developer.notify.lk/v2/",
+                    "details": {
+                      "supported_countries": [
+                        "LK"
+                      ]
+                    }
+                  }
+                }
+              },
+              "invalidSenderId": {
+                "value": {
+                  "error": {
+                    "code": "invalid_sender_id",
+                    "message": "The sender ID 'MyBrand' is not an active sender ID under your account.",
+                    "request_id": "01a1bc72-a77a-7307-ad47-895ae96b51e4",
+                    "doc_url": "https://developer.notify.lk/v2/"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "CampaignId": {
+        "type": "string",
+        "description": "A campaign id. Opaque; compare it as a whole string.",
+        "pattern": "^cmp_[0-7][0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{25}$",
+        "examples": [
+          "cmp_01JDQ3X7K9V2M8T4ZP6R0N5EWA"
+        ]
+      },
+      "MessageId": {
+        "type": "string",
+        "description": "A message id. Opaque; compare it as a whole string.",
+        "pattern": "^msg_[0-7][0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{25}$",
+        "examples": [
+          "msg_01JDQ3X7KB3M8T4ZP6R0N5EWAC"
+        ]
+      },
+      "ContactId": {
+        "type": "string",
+        "description": "A contact id. Opaque; compare it as a whole string.",
+        "pattern": "^ct_[0-7][0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{25}$",
+        "examples": [
+          "ct_01JDQ3X7KC8M2N5P6R0T4VWXYZ"
+        ]
+      },
+      "GroupId": {
+        "type": "string",
+        "description": "A group id. Opaque; compare it as a whole string.",
+        "pattern": "^grp_[0-7][0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{25}$",
+        "examples": [
+          "grp_01JDQ3X7KD8M2N5P6R0T4VWXYZ"
+        ]
+      },
+      "EventId": {
+        "type": "string",
+        "description": "A webhook event id. The same for every delivery of the event; deduplicate on it. Opaque; compare it as a whole string.",
+        "pattern": "^evt_[0-7][0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{25}$",
+        "examples": [
+          "evt_01JDQ3X7KE8M2N5P6R0T4VWXYZ"
+        ]
+      },
+      "ErrorEnvelope": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message",
+              "request_id",
+              "doc_url"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "Machine-readable error code. See \"Errors\" for the status each code comes with. New codes may be added; handle an unknown code by its HTTP status.",
+                "enum": [
+                  "bad_request",
+                  "invalid_json",
+                  "invalid_idempotency_key",
+                  "unauthenticated",
+                  "insufficient_balance",
+                  "account_inactive",
+                  "api_access_not_enabled",
+                  "insufficient_scope",
+                  "forbidden",
+                  "not_found",
+                  "method_not_allowed",
+                  "idempotency_key_in_progress",
+                  "idempotency_key_interrupted",
+                  "campaign_not_cancellable",
+                  "conflict",
+                  "payload_too_large",
+                  "unsupported_media_type",
+                  "validation_failed",
+                  "unsupported_destination",
+                  "invalid_sender_id",
+                  "no_valid_recipients",
+                  "idempotency_key_reused",
+                  "rate_limited",
+                  "http_error",
+                  "server_error",
+                  "service_unavailable"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "fields": {
+                "type": "object",
+                "description": "Per-field validation messages (only for validation_failed).",
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "details": {
+                "type": "object",
+                "description": "Machine-readable extras for specific codes."
+              },
+              "request_id": {
+                "type": "string",
+                "description": "The request's id, the same value as the `X-Request-Id` header. Quote it to support.",
+                "example": "01a1bc72-a77a-7307-ad47-895ae96b51e4"
+              },
+              "doc_url": {
+                "type": "string",
+                "format": "uri",
+                "description": "Link to the API reference, where the \"Errors\" section lists every code.",
+                "example": "https://developer.notify.lk/v2/"
+              }
+            }
+          }
+        }
+      },
+      "CursorMeta": {
+        "type": "object",
+        "required": [
+          "per_page",
+          "next_cursor",
+          "prev_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "per_page": {
+            "type": "integer"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prev_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "has_more": {
+            "type": "boolean",
+            "description": "Whether another page follows this one (`next_cursor` is not null)."
+          }
+        }
+      },
+      "CursorLinks": {
+        "type": "object",
+        "required": [
+          "next"
+        ],
+        "properties": {
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri",
+            "description": "Absolute URL of the next page, with the same query parameters and the next cursor. `null` on the last page.",
+            "example": "https://api.notify.lk/v2/messages?status=delivered&per_page=50&cursor=eyJpdiI6IkxQcE1EYUlCTVVqVTFpT2FJZ1pHZ0EiLCJ2YWx1ZSI6IkV6dDhYc0lxNHlFTWt1"
+          }
+        }
+      },
+      "SendMessageRequest": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "body"
+        ],
+        "properties": {
+          "channel": {
+            "$ref": "#/components/schemas/ChannelInput"
+          },
+          "from": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 11,
+            "description": "An approved sender ID on your account. Case-sensitive."
+          },
+          "to": {
+            "description": "One E.164 number, or a list of 1 to 1000 of them.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Recipient"
+              },
+              {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 1000,
+                "items": {
+                  "$ref": "#/components/schemas/Recipient"
+                }
+              }
+            ]
+          },
+          "body": {
+            "$ref": "#/components/schemas/MessageBody"
+          },
+          "unicode": {
+            "$ref": "#/components/schemas/UnicodeFlag"
+          },
+          "save_contacts": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": true,
+            "description": "Add new recipients to your address book (default `true`; `null`\nmeans the default). With `false`, new numbers are kept out of\ncontacts, groups and \"send to all\", and numbers already kept out\nstay out. Deleted contacts are restored, outside the address book\nwith `false`. Sending never adds contacts to a group. See\n\"Address book\".\n\n`1` / `0` and `\"1\"` / `\"0\"` are accepted as `true` / `false`. Any\nother value, including the strings `\"true\"` and `\"false\"`, is\nrejected with `422 validation_failed`.\n"
+          },
+          "schedule_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When to send, as an ISO 8601 date-time with an explicit offset\n(`+05:30` or `Z`), optionally with fractional seconds, e.g.\n`2026-07-10T15:00:00+05:30`. Relative values such as `tomorrow`\nand times without an offset are rejected. Must be in the future\nand within the scheduling window (90 days ahead by default,\nconfigurable on the server; see \"Scheduled sends\"). When set, the\nresponse is 202 and messages are created (and billed) when the\nschedule fires.\n",
+            "examples": [
+              "2026-07-10T15:00:00+05:30",
+              "2026-07-10T09:30:00Z"
+            ]
+          },
+          "client_ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 64,
+            "description": "Your own reference, echoed on the campaign and its messages and filterable in list endpoints."
+          }
+        }
+      },
+      "SendBulkRequest": {
+        "type": "object",
+        "required": [
+          "messages"
+        ],
+        "properties": {
+          "schedule_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Applies to every item in the batch. Same rules as\n`SendMessageRequest.schedule_at`: ISO 8601 with an explicit\noffset, in the future and within the scheduling window (90 days\nahead by default, configurable on the server). An invalid value\nrejects the whole request with `422 validation_failed`.\n",
+            "examples": [
+              "2026-07-10T15:00:00+05:30"
+            ]
+          },
+          "messages": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "description": "Up to 100 items; at most 1000 recipients in total per request.",
+            "items": {
+              "type": "object",
+              "required": [
+                "from",
+                "to",
+                "body"
+              ],
+              "properties": {
+                "channel": {
+                  "$ref": "#/components/schemas/ChannelInput"
+                },
+                "from": {
+                  "type": "string",
+                  "minLength": 3,
+                  "maxLength": 11
+                },
+                "to": {
+                  "description": "One E.164 number, or a list of 1 to 1000 of them (at most 1000 across all items).",
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Recipient"
+                    },
+                    {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 1000,
+                      "items": {
+                        "$ref": "#/components/schemas/Recipient"
+                      }
+                    }
+                  ]
+                },
+                "body": {
+                  "$ref": "#/components/schemas/MessageBody"
+                },
+                "unicode": {
+                  "$ref": "#/components/schemas/UnicodeFlag"
+                },
+                "save_contacts": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ],
+                  "default": true,
+                  "description": "Same as `save_contacts` on `POST /messages` (including the\naccepted values), set per item like `unicode`. When the same\nnumber is in several items, it is saved to the address book\nif any of them has `save_contacts: true`, whatever the order.\n"
+                },
+                "client_ref": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 64
+                }
+              }
+            }
+          }
+        }
+      },
+      "Channel": {
+        "type": "string",
+        "enum": [
+          "sms"
+        ],
+        "description": "The channel a message is sent on. `sms` is the only channel today;\nnew channels may be added (see \"Compatibility\").\n"
+      },
+      "ChannelInput": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "enum": [
+          "sms",
+          null
+        ],
+        "default": "sms",
+        "description": "The channel to send on (default `sms`; `null` means the default).\n`sms` is the only channel today; any other value is rejected with\n`422 validation_failed`. The other fields of this request are\ndescribed for `sms`.\n"
+      },
+      "Recipient": {
+        "type": "string",
+        "maxLength": 16,
+        "description": "An E.164 phone number, e.g. `+94771234567`.",
+        "examples": [
+          "+94771234567"
+        ]
+      },
+      "MessageBody": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1377,
+        "description": "Message text. `[fname]` / `[lname]` are replaced per recipient from\nyour contacts. Segments, and the campaign's cost, are counted on the\nresolved text.\n\nMaximum length: 1,377 characters as GSM, or 603 with `unicode: true`.\nFor a promotional sender ID the limit is lower by that sender ID's\npromotional padding; the `422` message states the limit that\napplied. Length is counted in UTF-16 code units (an emoji counts as\ntwo). As GSM, each of `{ } [ ] | \\ ^ ~` counts as two characters. The\nlimit is checked on the text as typed and again once `[fname]` /\n`[lname]` are filled in for each recipient.\n"
+      },
+      "UnicodeFlag": {
+        "type": [
+          "boolean",
+          "null"
+        ],
+        "default": false,
+        "description": "SMS only. Send and bill the message as unicode (default `false`; `null` means\nthe default). The encoding is never inferred from the body or from\nthe names that `[fname]` / `[lname]` fill in. Set it to `true` for\nSinhala, Tamil or other non-GSM text: without it, the message is sent\nand billed as GSM and may arrive garbled. With `true`, the unicode\nsegment rate and length limit apply.\n\n`1` / `0` and `\"1\"` / `\"0\"` are accepted as `true` / `false`. Any\nother value, including the strings `\"true\"` and `\"false\"`, is rejected\nwith `422 validation_failed`.\n"
+      },
+      "SendResult": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "campaign",
+              "messages"
+            ],
+            "properties": {
+              "campaign": {
+                "$ref": "#/components/schemas/Campaign"
+              },
+              "messages": {
+                "type": "array",
+                "description": "Empty for scheduled sends.",
+                "items": {
+                  "$ref": "#/components/schemas/MessageSummary"
+                }
+              }
+            }
+          }
+        }
+      },
+      "BulkItemResult": {
+        "type": "object",
+        "required": [
+          "index",
+          "status"
+        ],
+        "properties": {
+          "index": {
+            "type": "integer",
+            "description": "Position of the item in the request's messages array."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "failed"
+            ]
+          },
+          "campaign": {
+            "description": "Present when status is accepted.",
+            "$ref": "#/components/schemas/Campaign"
+          },
+          "messages": {
+            "type": "array",
+            "description": "Present when status is accepted. Empty for scheduled sends.",
+            "items": {
+              "$ref": "#/components/schemas/MessageSummary"
+            }
+          },
+          "error": {
+            "type": "object",
+            "description": "Present when status is failed. A failed item was not sent or billed, except possibly for `server_error`.",
+            "required": [
+              "code",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "- `validation_failed`: a field of the item is invalid, a\n  recipient is not E.164, or the body is too long (also once\n  personalised). See `fields`.\n- `invalid_sender_id`: `from` is not an active sender ID on\n  your account.\n- `unsupported_destination`: a recipient's country is not yet\n  supported. See `details.supported_countries`.\n- `insufficient_balance`: the balance ran out before this item.\n  See `details.required` and `details.available`.\n- `no_valid_recipients`: none of the item's recipients could\n  be used.\n- `service_unavailable`: other sends from your account were\n  in flight at the same moment; resend the item as is.\n- `server_error`: unexpected error; check `GET /messages`\n  before resending.\n",
+                "enum": [
+                  "validation_failed",
+                  "invalid_sender_id",
+                  "unsupported_destination",
+                  "insufficient_balance",
+                  "no_valid_recipients",
+                  "service_unavailable",
+                  "server_error"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "fields": {
+                "type": "object",
+                "description": "Per-field messages for `validation_failed`, keyed by the field inside the item (e.g. `body`, `to.1`).",
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "details": {
+                "type": "object",
+                "description": "Machine-readable extras, e.g. `supported_countries` for `unsupported_destination`."
+              }
+            }
+          }
+        },
+        "example": {
+          "index": 1,
+          "status": "failed",
+          "error": {
+            "code": "invalid_sender_id",
+            "message": "The sender ID 'MyBrand' is not an active sender ID under your account."
+          }
+        }
+      },
+      "MessageSummary": {
+        "type": "object",
+        "description": "Compact per-recipient shape returned by send endpoints.",
+        "required": [
+          "id",
+          "channel",
+          "to",
+          "status",
+          "segments"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/MessageId"
+          },
+          "channel": {
+            "$ref": "#/components/schemas/Channel"
+          },
+          "to": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/MessageStatus"
+          },
+          "segments": {
+            "$ref": "#/components/schemas/Segments"
+          }
+        }
+      },
+      "Message": {
+        "type": "object",
+        "required": [
+          "id",
+          "campaign_id",
+          "channel",
+          "to",
+          "from",
+          "body",
+          "unicode",
+          "segments",
+          "status",
+          "error",
+          "client_ref",
+          "created_at",
+          "sent_at",
+          "delivered_at"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/MessageId"
+          },
+          "campaign_id": {
+            "$ref": "#/components/schemas/CampaignId"
+          },
+          "channel": {
+            "$ref": "#/components/schemas/Channel"
+          },
+          "to": {
+            "type": "string",
+            "description": "E.164 recipient number."
+          },
+          "from": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string",
+            "description": "The resolved text sent to this recipient (shortcodes replaced)."
+          },
+          "unicode": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "SMS only (`null` on other channels). Whether this message was sent as unicode. Always the request's `unicode` flag."
+          },
+          "segments": {
+            "$ref": "#/components/schemas/Segments"
+          },
+          "status": {
+            "$ref": "#/components/schemas/MessageStatus"
+          },
+          "error": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MessageError"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the message was not delivered, when status is `failed` or `undelivered`; null otherwise."
+          },
+          "client_ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "ISO 8601, UTC.",
+            "example": "2026-07-10T09:30:00Z"
+          },
+          "sent_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "ISO 8601, UTC.",
+            "example": "2026-07-10T09:30:00Z"
+          },
+          "delivered_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "ISO 8601, UTC.",
+            "example": "2026-07-10T09:30:00Z"
+          }
+        }
+      },
+      "Segments": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "description": "SMS only (`null` on other channels). The number of SMS segments the message was split into."
+      },
+      "MessageStatus": {
+        "type": "string",
+        "enum": [
+          "queued",
+          "sent",
+          "delivered",
+          "failed",
+          "undelivered"
+        ],
+        "description": "See \"Statuses\". New statuses may be added; see \"Compatibility\"."
+      },
+      "MessageError": {
+        "type": "object",
+        "required": [
+          "stage",
+          "code",
+          "message",
+          "provider_code"
+        ],
+        "properties": {
+          "stage": {
+            "type": "string",
+            "enum": [
+              "submission",
+              "delivery"
+            ],
+            "description": "Where the message failed. `submission`: the operator did not\naccept it (status `failed`). `delivery`: the operator accepted it,\nthen reported that it could not deliver it (status\n`undelivered`). It says where the message failed, not whose\nfault it was: an invalid number fails at `submission` too.\n"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "invalid_destination",
+              "sender_rejected",
+              "invalid_content",
+              "throttled",
+              "provider_error",
+              "provider_rejected",
+              "undeliverable",
+              "expired",
+              "unknown"
+            ],
+            "description": "Why it failed. Build your handling on this field.\n\nAt `submission`:\n- `invalid_destination`: the number is not valid on the operator's network.\n- `sender_rejected`: the operator does not accept the sender ID for this number's network.\n- `invalid_content`: the operator rejected the content or its encoding.\n- `throttled`: the operator was busy; a later retry may succeed.\n- `provider_error`: an error on the operator's side; a later retry may succeed.\n- `provider_rejected`: the operator refused the message for another reason.\n\nAt `delivery`:\n- `undeliverable`: the operator could not deliver it to the handset (for example, switched off or out of coverage until the message was dropped).\n- `expired`: the handset could not be reached before the message expired.\n- `provider_rejected`: the operator rejected it after accepting it.\n- `unknown`: the operator reported it as not delivered without a reason we recognise.\n\nNew codes may be added; see \"Compatibility\". Treat an unknown code\nlike `provider_rejected`.\n",
+            "example": "invalid_destination"
+          },
+          "message": {
+            "type": "string",
+            "description": "A human-readable explanation of `code`. The wording may change; do not parse it.",
+            "example": "The operator rejected the destination number as invalid."
+          },
+          "provider_code": {
+            "type": "string",
+            "description": "The raw status the provider reported, in upper case, for support\nand debugging. For SMS: the operator's SMPP command status, always\nwith the `ESME_` prefix (`ESME_RINVDSTADR`), at `submission`, or\nthe delivery report state as the operator sent it (`UNDELIV`,\n`EXPIRED`) at `delivery`. Its values depend on the channel and the\noperator; do not build logic on it.\n",
+            "example": "ESME_RINVDSTADR"
+          }
+        }
+      },
+      "Campaign": {
+        "type": "object",
+        "required": [
+          "id",
+          "channel",
+          "status",
+          "failure_reason",
+          "from",
+          "body",
+          "unicode",
+          "client_ref",
+          "recipients",
+          "sent",
+          "delivered",
+          "failed",
+          "undelivered",
+          "scheduled_at",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/CampaignId"
+          },
+          "channel": {
+            "$ref": "#/components/schemas/Channel"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "scheduled",
+              "processing",
+              "queued",
+              "sent",
+              "failed",
+              "cancelled"
+            ],
+            "description": "`scheduled`: waiting for `scheduled_at`; can be cancelled.\n`processing`: being prepared. `queued`: some messages are still\n`queued`. `sent`: no message is `queued` any more; each was\naccepted by the operator or `failed`.\n`failed`: not sent, see `failure_reason`. `cancelled`: cancelled\nbefore it was scheduled to send. New statuses may be added; see\n\"Compatibility\".\n"
+          },
+          "failure_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "insufficient_balance",
+              "no_valid_recipients",
+              "sender_id_unavailable",
+              "unknown",
+              null
+            ],
+            "description": "Why a `failed` campaign was not sent; null otherwise. New reasons may be added; see \"Compatibility\"."
+          },
+          "from": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "unicode": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "SMS only (`null` on other channels). Whether the campaign is sent as unicode."
+          },
+          "client_ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recipients": {
+            "type": "integer",
+            "description": "The campaign's messages once it has been processed. Before that,\nwhile it is `scheduled` or `processing`, the recipients its\naudience reaches now. A dashboard file campaign with no send time\nreports 0 (and an `estimated_cost` of 0) until its build starts,\nboth while its owner has not confirmed the upload and once it is\nconfirmed but not started yet. Otherwise, the recipients named when it was\nsubmitted, which is 0 for a `cancelled` or `failed` campaign sent\nto groups, all contacts or a file.\n"
+          },
+          "sent": {
+            "type": "integer",
+            "description": "Messages the operator accepted, with status `sent`, `delivered` or `undelivered`."
+          },
+          "delivered": {
+            "type": "integer"
+          },
+          "failed": {
+            "type": "integer",
+            "description": "Messages with status `failed`, which the operator did not accept."
+          },
+          "undelivered": {
+            "type": "integer",
+            "description": "Messages with status `undelivered`, which the operator accepted and then reported it could not deliver."
+          },
+          "cost": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the campaign was charged, in the credits of the time it was\nbilled. Absent until the campaign has been processed; `null` for a\nprocessed campaign whose charge is not on record.\n"
+          },
+          "estimated_cost": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Money"
+              }
+            ],
+            "description": "Estimate for scheduled / processing campaigns. Absent once processed."
+          },
+          "scheduled_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "ISO 8601, UTC.",
+            "example": "2026-07-10T09:30:00Z"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "ISO 8601, UTC.",
+            "example": "2026-07-10T09:30:00Z"
+          }
+        }
+      },
+      "Account": {
+        "type": "object",
+        "required": [
+          "name",
+          "balance"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The account's company name, or the account holder's full name when no company is set.",
+            "example": "Acme Ltd"
+          },
+          "balance": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Money"
+              }
+            ],
+            "description": "The credits available to send with."
+          }
+        }
+      },
+      "Money": {
+        "type": "object",
+        "description": "An amount; see \"Amounts\".",
+        "required": [
+          "amount",
+          "unit"
+        ],
+        "properties": {
+          "amount": {
+            "type": "string",
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "description": "A decimal number as a string. Don't assume how many decimal places it has.",
+            "example": "1200.50"
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "credit"
+            ],
+            "description": "What `amount` counts. New units may be added; see \"Compatibility\"."
+          }
+        }
+      },
+      "ContactRequest": {
+        "type": "object",
+        "properties": {
+          "phone_number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 16,
+            "description": "E.164, e.g. `+94771234567`. Required on `POST`; optional on `PUT` and `PATCH`, where omitting it or sending `null` keeps the number.",
+            "examples": [
+              "+94771234567"
+            ]
+          },
+          "first_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 45
+          },
+          "last_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 45
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "email",
+            "maxLength": 255
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 255
+          },
+          "group_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^grp_[0-7][0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{25}$",
+            "description": "Adds the contact to this group (existing groups are kept). The\ngroup's `id` as returned (`grp_…`). Any other value, or a group\nthat is not on your account, is rejected with `422`.\n",
+            "examples": [
+              "grp_01JDQ3X7KD8M2N5P6R0T4VWXYZ"
+            ]
+          }
+        }
+      },
+      "ContactCreateRequest": {
+        "description": "The body of `POST /contacts`. The same fields as `ContactRequest`, with `phone_number` required.",
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ContactRequest"
+          },
+          {
+            "type": "object",
+            "required": [
+              "phone_number"
+            ],
+            "properties": {
+              "phone_number": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "Contact": {
+        "type": "object",
+        "required": [
+          "id",
+          "phone_number",
+          "first_name",
+          "last_name",
+          "email",
+          "address",
+          "groups",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ContactId"
+          },
+          "phone_number": {
+            "type": "string"
+          },
+          "first_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Group"
+            }
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "ISO 8601, UTC.",
+            "example": "2026-07-10T09:30:00Z"
+          }
+        }
+      },
+      "ContactEnvelope": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Contact"
+          }
+        }
+      },
+      "GroupRequest": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 45,
+            "description": "Leading and trailing whitespace is trimmed; a blank name is rejected."
+          }
+        }
+      },
+      "Group": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "contacts_count",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/GroupId"
+          },
+          "name": {
+            "type": "string"
+          },
+          "contacts_count": {
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "ISO 8601, UTC.",
+            "example": "2026-07-10T09:30:00Z"
+          }
+        }
+      },
+      "GroupEnvelope": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Group"
+          }
+        }
+      },
+      "WebhookPayload": {
+        "type": "object",
+        "description": "The body of every webhook request. See \"Webhooks\".",
+        "required": [
+          "events"
+        ],
+        "properties": {
+          "events": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "description": "1 to 100 events, possibly of different types, in no particular\norder. An event can arrive again in a later request; deduplicate\non `id`.\n",
+            "items": {
+              "$ref": "#/components/schemas/WebhookEvent"
+            }
+          }
+        }
+      },
+      "WebhookEvent": {
+        "description": "One event. Branch on `type`. This schema lists only today's types;\nmore will be added (see \"Compatibility\"). Acknowledge an event of a\ntype you do not know with a `2xx` and ignore it.\n",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/MessageWebhookEvent"
+          },
+          {
+            "$ref": "#/components/schemas/BalanceLowWebhookEvent"
+          },
+          {
+            "$ref": "#/components/schemas/TestWebhookEvent"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "type",
+          "mapping": {
+            "message.delivered": "#/components/schemas/MessageWebhookEvent",
+            "message.undelivered": "#/components/schemas/MessageWebhookEvent",
+            "message.failed": "#/components/schemas/MessageWebhookEvent",
+            "balance.low": "#/components/schemas/BalanceLowWebhookEvent",
+            "webhook.test": "#/components/schemas/TestWebhookEvent"
+          }
+        }
+      },
+      "MessageWebhookEvent": {
+        "type": "object",
+        "description": "A message changed status.",
+        "required": [
+          "id",
+          "type",
+          "created_at",
+          "data"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "message.delivered",
+              "message.undelivered",
+              "message.failed"
+            ],
+            "description": "The status the message reached: `delivered`, `undelivered` or\n`failed` (see \"Statuses\").\n"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the status change was recorded. ISO 8601, UTC.",
+            "example": "2026-07-10T09:30:12Z"
+          },
+          "data": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Message"
+              }
+            ],
+            "description": "The message as `GET /messages/{id}` returns it. `status` and\n`error` always match `type`, even if the message has moved on\nsince; the other fields describe the message when the request\nwas built.\n"
+          }
+        }
+      },
+      "BalanceLowWebhookEvent": {
+        "type": "object",
+        "description": "The balance reached a low-balance threshold.",
+        "required": [
+          "id",
+          "type",
+          "created_at",
+          "data"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "balance.low"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the threshold tripped. ISO 8601, UTC.",
+            "example": "2026-07-10T09:31:00Z"
+          },
+          "data": {
+            "$ref": "#/components/schemas/BalanceLow"
+          }
+        }
+      },
+      "BalanceLow": {
+        "type": "object",
+        "description": "Sent when either low-balance threshold trips, at the same moments\nthe low-balance email is sent. It normally fires once per threshold\nper top-up; rarely, two sends at the same moment can produce a\nduplicate with a different event `id`. With auto-reload on, the\n`last_reload` threshold charges your card instead and no event is\nsent.\n",
+        "required": [
+          "balance",
+          "threshold"
+        ],
+        "properties": {
+          "balance": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Money"
+              }
+            ],
+            "description": "The credits available to send with when the threshold tripped, as `GET /account` reports `balance`."
+          },
+          "threshold": {
+            "type": "string",
+            "enum": [
+              "fixed",
+              "last_reload"
+            ],
+            "description": "Which threshold tripped:\n\n- `fixed`: the balance is at or below 25 credits.\n- `last_reload`: the balance is below 10% of the last top-up.\n\nNew thresholds may be added; see \"Compatibility\".\n"
+          }
+        }
+      },
+      "TestWebhookEvent": {
+        "type": "object",
+        "description": "Sent when you press \"Send test event\" in Settings.",
+        "required": [
+          "id",
+          "type",
+          "created_at",
+          "data"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "webhook.test"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When you asked for the test. ISO 8601, UTC.",
+            "example": "2026-07-10T09:32:00Z"
+          },
+          "data": {
+            "type": "object",
+            "description": "Carries nothing you need to read; its contents may change."
+          }
+        }
+      }
+    }
+  }
+}
