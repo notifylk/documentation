@@ -32,3 +32,37 @@
 	display: flex;
 	flex-direction: column;
 }
+
+/*
+ * API v2 reference (starlight-openapi): colour contrast fixes for WCAG AA (at least 4.5:1).
+ * `:root:root` outweighs the plugin's scoped component styles.
+ */
+
+/* Example blocks: the plugin paints them with gray-5 (#c1c3c8 light, #353841 dark), which the
+   syntax colours were not made for (down to 3.4:1). Use the code theme's own background. */
+:root:root .sl-openapi-example div.expressive-code .frame pre {
+	background-color: var(--ec-codeBg);
+}
+
+/* "required" marks: Starlight's red is 3.1:1 on the grey panels (light) and 4.48:1 (dark). */
+:root:root .sl-openapi-key-required,
+:root:root .sl-openapi-request-body-required {
+	color: #ff7aa6;
+}
+:root[data-theme='light']:root .sl-openapi-key-required,
+:root[data-theme='light']:root .sl-openapi-request-body-required {
+	color: #b8154f;
+}
+
+/* Light mode: the brand blue is 4.18:1 on the grey panels and inline code (#edeef3), for
+   types, links in panels, and links wrapped in inline code. Use the darker accent. */
+:root[data-theme='light']:root .sl-openapi-type,
+:root[data-theme='light']:root .sl-openapi-section-panel a,
+:root[data-theme='light'] .sl-markdown-content a code {
+	color: var(--sl-color-accent-high);
+}
+
+/* Dark mode: unselected tabs in the grey panels (oneOf alternatives) are 4.48:1. */
+:root:not([data-theme='light']) .sl-openapi-section-panel [role='tab']:not([aria-selected='true']) {
+	color: var(--sl-color-gray-2);
+}
