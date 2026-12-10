@@ -31,6 +31,8 @@ export default defineConfig({
 				replacesTitle: true,
 			},
 			favicon: '/favicon.ico',
+			// src/pages/404.astro builds the 404 page.
+			disable404Route: true,
 			head: [
 				{ tag: 'link', attrs: { rel: 'icon', type: 'image/png', sizes: '32x32', href: '/favicon-32x32.png' } },
 				{ tag: 'link', attrs: { rel: 'icon', type: 'image/png', sizes: '192x192', href: '/icon-192x192.png' } },
