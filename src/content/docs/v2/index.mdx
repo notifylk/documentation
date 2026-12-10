@@ -1,22 +1,59 @@
 ---
 title: API v2
-description: The Notify.lk REST API (v2) is in beta. Its reference and guides are published here.
-banner:
-  content: API v2 is in beta. For production integrations today, use <a href="/v1/">API v1</a>.
+description: The Notify.lk REST API (v2), in beta. Guides, the error codes and the full reference for sending SMS and managing messages, campaigns, contacts and groups.
 ---
 
-import { Badge, LinkCard } from '@astrojs/starlight/components';
+import { Aside, Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
 
-<Badge text="Beta" variant="caution" size="medium" />
+API v2 is the Notify.lk REST API for sending SMS and managing messages, campaigns, contacts and groups. It is served at `https://api.notify.lk/v2/` and authenticates with bearer tokens.
 
-API v2 is the new Notify.lk REST API, served at `https://api.notify.lk/v2/`. It is in **beta**: during the beta, access is enabled per account. To get access, [contact support](https://www.notify.lk/support/).
+API v2 is in **beta**, and while in beta it is enabled per account. To use it before the public launch, email [support@notify.lk](mailto:support@notify.lk) and we will turn it on for your account. Read [what beta means](/v2/reference/#beta).
 
-The full API v2 reference and guides are being published on this page.
+<Aside type="tip" title="Here from an error response?">
+	Every API v2 error links to this page in its `doc_url`. Look up its `code` in [Errors](/v2/guides/errors/), which lists every code with its HTTP status and meaning. When you contact support, quote the `request_id`.
+</Aside>
 
-If you already have access, you can explore and try every API v2 request in the [API playground](https://app.notify.lk/developers/playground) in your dashboard.
+## Start here
+
+<CardGrid>
+	<LinkCard title="Getting started" description="Get access, create a token and send your first message." href="/v2/guides/getting-started/" />
+	<LinkCard title="Errors" description="The error envelope and every error code." href="/v2/guides/errors/" />
+	<LinkCard title="Authentication" description="Tokens, scopes and expiry." href="/v2/guides/authentication/" />
+	<LinkCard title="Webhooks" description="Event types, delivery, source IP addresses and signature verification." href="/v2/guides/webhooks/" />
+</CardGrid>
+
+## Guides
+
+- [Concepts and conventions](/v2/guides/concepts/): messages and campaigns, channels, compatibility, phone numbers, statuses, scheduled sends, ids and more.
+- [Idempotency](/v2/guides/idempotency/): retry sends safely with the `Idempotency-Key` header.
+- [Pagination](/v2/guides/pagination/): cursor pagination on list endpoints.
+- [Rate limits](/v2/guides/rate-limits/): the rate-limit buckets and their headers.
+
+## Reference
+
+The [reference](/v2/reference/) documents every operation, with its parameters, request and response schemas, examples and a `curl` sample. It is generated from the API's OpenAPI 3.1 spec, which you can also download as JSON from [`https://api.notify.lk/v2/openapi.json`](https://api.notify.lk/v2/openapi.json).
+
+<CardGrid>
+	<Card title="Messages and campaigns">
+		[Messages](/v2/reference/operations/tags/messages/): send to one or many recipients, and track each message's delivery.
+
+		[Campaigns](/v2/reference/operations/tags/campaigns/): the messages of one send request, and cancelling a scheduled one.
+	</Card>
+	<Card title="Contacts and account">
+		[Contacts](/v2/reference/operations/tags/contacts/) and [groups](/v2/reference/operations/tags/groups/): your address book.
+
+		[Account](/v2/reference/operations/tags/account/): the account and its credit balance.
+	</Card>
+</CardGrid>
+
+The [webhook request](/v2/reference/webhooks/receivewebhookevents/) documents the events we POST to your server.
+
+## Trying requests
+
+This site is read-only and never asks for your API token. To try requests against your own account, use the [API playground](https://app.notify.lk/developers/playground) in the dashboard. You need to be signed in, with API v2 enabled for your account.
 
 <LinkCard
 	title="API v1"
-	description="The stable API, and still the default. Existing integrations keep working."
+	description="The stable API. Existing integrations keep working."
 	href="/v1/"
 />

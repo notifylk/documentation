@@ -17,6 +17,14 @@ jobs:
     name: Build the docs site
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      # CI builds the API v2 reference and guides from the checked-in snapshot of the spec.
+      # Production builds leave SPEC_URL unset and read the live spec from
+      # https://api.notify.lk/v2/openapi.json (src/integrations/openapi-spec.mjs).
+      SPEC_URL: spec/openapi.snapshot.json
+      # Fail, instead of warning, when the spec's info.description has a section that no
+      # API v2 guide takes (src/integrations/v2-guides.mjs). Production builds only warn.
+      SPEC_SECTIONS_STRICT: "true"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,7 +51,17 @@ jobs:
           test -s dist/llms.txt
           test -s dist/pagefind/pagefind-entry.json
           test -s dist/v2/index.html
+          test -s dist/v2/guides/getting-started/index.html
+          test -s dist/v2/guides/errors/index.html
+          test -s dist/v2/guides/webhooks/index.html
+          test -s dist/v2/reference/index.html
+          test -s dist/v2/reference/operations/sendmessage/index.html
+          test -s dist/v2/reference/webhooks/receivewebhookevents/index.html
+          grep -q "https://api.notify.lk/v2/openapi.json" dist/llms.txt
           ! grep -q "'inline-script-hashes'" dist/_headers
+
+      # Every internal link and #fragment on the built pages and in llms.txt must resolve.
+      - run: pnpm check:links
 
       - name: Install Chromium for the page check
         run: pnpm exec playwright install --with-deps chromium
