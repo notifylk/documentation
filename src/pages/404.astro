@@ -1,0 +1,25 @@
+---
+/**
+ * The 404 page, built as dist/404.html for Cloudflare Pages. Starlight's own 404 route is
+ * turned off (`disable404Route`): it looks up a `404` docs entry and warns when there is none,
+ * and a `404` docs entry would also be built by the docs route and clash with it.
+ */
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+---
+
+<StarlightPage
+	frontmatter={{
+		title: 'Page not found',
+		template: 'splash',
+		editUrl: false,
+		pagefind: false,
+		hero: {
+			title: 'Page not found',
+			tagline: "This page doesn't exist, or it has moved.",
+			actions: [
+				{ text: 'Go to the home page', link: '/', icon: 'right-arrow', variant: 'primary' },
+				{ text: 'API v1 documentation', link: '/v1/', variant: 'secondary' },
+			],
+		},
+	}}
+/>

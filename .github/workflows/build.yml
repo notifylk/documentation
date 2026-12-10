@@ -1,0 +1,53 @@
+name: Build
+
+on:
+  pull_request:
+    branches: [starlight]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build the docs site
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Installs the pnpm version pinned in package.json (`packageManager`).
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm check
+
+      - run: pnpm build
+
+      - name: Check the Cloudflare Pages files and the search index
+        run: |
+          test -s dist/_redirects
+          test -s dist/_headers
+          test -s dist/llms.txt
+          test -s dist/pagefind/pagefind-entry.json
+          test -s dist/v2/index.html
+          ! grep -q "'inline-script-hashes'" dist/_headers
+
+      - name: Install Chromium for the page check
+        run: pnpm exec playwright install --with-deps chromium
+
+      # Serves dist/ with the `/*` headers from dist/_headers (including the CSP), opens
+      # every page in light and dark mode, fails on CSP violations or console errors, and
+      # runs one search.
+      - run: pnpm check:pages

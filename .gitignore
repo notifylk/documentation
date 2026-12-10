@@ -1,0 +1,20 @@
+# Astro build output and generated types
+dist/
+.astro/
+
+# Dependencies
+node_modules/
+
+# Logs and local environment
+*.log
+.env
+.env.*
+
+# OS and editor files
+.DS_Store
+.idea/
+.vscode/
+
+# Jekyll (the live site until the switch-over)
+_site/
+.jekyll-cache/

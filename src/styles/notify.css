@@ -1,0 +1,34 @@
+/*
+ * Notify.lk branding for Starlight, taken from www.notify.lk (src/css/site.css):
+ * Open Sans, the brand blue #0f78b0 (darkened so white text on it passes WCAG AA),
+ * the blue-slate ink #15222c for headings and the light tint #eaf5fb.
+ */
+
+:root {
+	--sl-font: 'Open Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+}
+
+/* Dark mode (Starlight's default theme). */
+:root {
+	--sl-color-accent-low: #0b2839;
+	--sl-color-accent: #3a9fd6;
+	--sl-color-accent-high: #bfe3f5;
+	--notify-on-accent: #0b2839;
+	--notify-accent-hover: #6cb9e3;
+}
+
+/* Light mode. */
+:root[data-theme='light'] {
+	--sl-color-accent-low: #eaf5fb;
+	--sl-color-accent: #0f78b0;
+	--sl-color-accent-high: #0b5f8c;
+	--sl-color-white: #15222c;
+	--notify-on-accent: #ffffff;
+	--notify-accent-hover: #0b5f8c;
+}
+
+/* Landing page: the version cards. */
+.version-cards .card {
+	display: flex;
+	flex-direction: column;
+}
