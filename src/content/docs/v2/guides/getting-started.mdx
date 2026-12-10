@@ -1,0 +1,57 @@
+---
+title: Getting started
+description: Get API v2 access, create a token, and send your first SMS with the Notify.lk REST API.
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+API v2 is served at `https://api.notify.lk/v2`. Requests and responses are JSON, and every request authenticates with a bearer token.
+
+<Steps>
+
+1. **Get access.** While API v2 is in beta, it is enabled per account. Email [support@notify.lk](mailto:support@notify.lk) and we will turn it on for your account.
+
+2. **Create a token.** In the dashboard, go to Settings → API Keys → "API v2 Access Tokens" and create a token. It is shown only once, so store it somewhere safe, such as an environment variable:
+
+   ```sh
+   export NOTIFY_API_TOKEN='<your token>'
+   ```
+
+   A token has full access unless you create it with limited scopes. See [Authentication](/v2/guides/authentication/).
+
+3. **Check the token.** [`GET /account`](/v2/reference/operations/getaccount/) works with any token and returns your account and its credit balance:
+
+   ```sh
+   curl https://api.notify.lk/v2/account \
+     -H "Authorization: Bearer $NOTIFY_API_TOKEN"
+   ```
+
+4. **Send a message.** [`POST /messages`](/v2/reference/operations/sendmessage/) sends one body to one or more recipients. `from` is an approved sender ID on your account, and phone numbers are in E.164 format:
+
+   ```sh
+   curl -X POST https://api.notify.lk/v2/messages \
+     -H "Authorization: Bearer $NOTIFY_API_TOKEN" \
+     -H "Content-Type: application/json" \
+     -H "Idempotency-Key: 6f1c2b9e-8d4a-4f3e-9b7a-2c5d1e0f3a41" \
+     -d '{
+       "from": "MyBrand",
+       "to": ["+94771234567", "+94712345678"],
+       "body": "Hello!",
+       "client_ref": "order-1234"
+     }'
+   ```
+
+   Use a new unique `Idempotency-Key`, such as a UUID, for each send, and the same key when you retry it after a timeout or a network error: the retry then never sends or bills twice. See [Idempotency](/v2/guides/idempotency/).
+
+   The response lists the campaign the send created and one message per recipient, each with its own `id` and `status`.
+
+5. **Track delivery.** Get a message with [`GET /messages/{id}`](/v2/reference/operations/getmessage/) to see its status: `queued`, then `sent`, then `delivered`, or one of the failure statuses `failed` and `undelivered`. See [Statuses](/v2/guides/concepts/#statuses). Instead of polling, you can receive [webhooks](/v2/guides/webhooks/) when a message is delivered or fails.
+
+</Steps>
+
+## Next steps
+
+- When a request fails, branch on the error's `code`: [Errors](/v2/guides/errors/) lists them all.
+- Read [Concepts and conventions](/v2/guides/concepts/) for how messages, campaigns, statuses and ids work, and for the compatibility promise.
+- Browse the [reference](/v2/reference/) for every operation.
+- Try requests against your own account in the [API playground](https://app.notify.lk/developers/playground) in the dashboard.
