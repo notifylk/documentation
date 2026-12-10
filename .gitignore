@@ -23,5 +23,5 @@ _site/
 # (src/integrations/v2-guides.mjs; Getting started is the hand-written .mdx), and local spec
 # files for SPEC_URL (the CI snapshot, spec/openapi.snapshot.json, is checked in).
 .cache/
-src/content/docs/v2/guides/*.md
+src/content/docs/v2/guides/_generated/
 spec/*.local.json

@@ -19,7 +19,7 @@ const ROOT = fileURLToPath(new URL('.', import.meta.url));
 // spec cannot be loaded, is empty or has no operations: an empty reference is never published.
 const { spec, source, operations } = await loadOpenApiSpec({ root: ROOT, source: process.env.SPEC_URL });
 
-// Writes the guides (src/content/docs/v2/guides/*.md, gitignored) and returns the copy of the
+// Writes the guides (src/content/docs/v2/guides/_generated/, gitignored) and returns the copy of the
 // spec that starlight-openapi renders. See src/integrations/v2-guides.mjs.
 const { referenceSpec, guides } = await buildV2Guides({ root: ROOT, spec });
 const REFERENCE_SPEC_FILE = fileURLToPath(new URL('./.cache/openapi.reference.json', import.meta.url));

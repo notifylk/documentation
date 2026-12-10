@@ -1,6 +1,7 @@
 // @ts-check
-import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { PUBLIC_SPEC_URL } from './openapi-spec.mjs';
 
 /**
  * The API v2 guides are generated from the OpenAPI spec, so they always say what the spec
@@ -17,8 +18,20 @@ import path from 'node:path';
  * (src/content/docs/v2/guides/getting-started.mdx).
  */
 
-/** Where the generated guides are written. Getting started lives here too, as .mdx. */
-export const GUIDES_DIR = 'src/content/docs/v2/guides';
+/**
+ * Where the generated guides are written (gitignored). The build empties this folder, and only
+ * this folder, on every run, so it never touches the hand-written pages next to it. Each page
+ * sets its `slug`, so the URLs stay /v2/guides/<slug>/.
+ */
+export const GUIDES_DIR = 'src/content/docs/v2/guides/_generated';
+
+/**
+ * The `info.description` sections that stay on the reference overview on purpose. Any other
+ * section no guide takes stays there too, but with a warning, so a new section in the spec
+ * doesn't land on the overview unnoticed. With SPEC_SECTIONS_STRICT=true (set in CI), it fails
+ * the build instead.
+ */
+export const OVERVIEW_SECTIONS = ['Beta'];
 
 /** The URL path of the generated reference (starlight-openapi's `base`). */
 export const REFERENCE_BASE = 'v2/reference';
@@ -230,8 +243,8 @@ function webhookOperationUrl(spec) {
  * takes, plus links to the guides, and the spec's quoted references to its own sections
  * (`see "Rate limiting"`) become links to the page that now holds that section.
  *
- * Throws when a section or security scheme a guide takes is missing from the spec, so a
- * renamed section fails the build instead of leaving an empty guide.
+ * Throws when a section or security scheme a guide takes is missing from the spec or empty,
+ * so a renamed or emptied section fails the build instead of leaving an empty guide.
  *
  * @param {{ root: string, spec: any }} options
  * @returns {Promise<{ referenceSpec: any, guides: { slug: string, title: string, description: string }[] }>}
@@ -253,6 +266,11 @@ export async function buildV2Guides({ root, spec }) {
 					`The API v2 guide "${guide.title}" takes the section "## ${heading}" of the spec's info.description, but the spec has no such section. Update GUIDES in src/integrations/v2-guides.mjs.`,
 				);
 			}
+			if (section.body.trim() === '') {
+				throw new Error(
+					`The API v2 guide "${guide.title}" takes the section "## ${heading}" of the spec's info.description, but that section is empty.`,
+				);
+			}
 			targets.set(heading, many ? `${page}#${anchor(heading)}` : page);
 			for (const subheading of subheadings(section.body)) {
 				targets.set(subheading, `${page}#${anchor(subheading)}`);
@@ -260,6 +278,14 @@ export async function buildV2Guides({ root, spec }) {
 		}
 	}
 	const kept = sections.filter((section) => !targets.has(section.heading));
+	const unmapped = kept.filter((section) => !OVERVIEW_SECTIONS.includes(section.heading)).map((section) => section.heading);
+	if (unmapped.length > 0) {
+		const message = `The spec's info.description has section(s) no API v2 guide takes: ${unmapped.map((heading) => `"## ${heading}"`).join(', ')}. They are shown on the reference overview. Add each to a guide in GUIDES, or to OVERVIEW_SECTIONS, in src/integrations/v2-guides.mjs.`;
+		if (process.env.SPEC_SECTIONS_STRICT === 'true') {
+			throw new Error(message);
+		}
+		console.warn(`Warning: ${message}`);
+	}
 	for (const section of kept) {
 		targets.set(section.heading, `/${REFERENCE_BASE}/#${anchor(section.heading)}`);
 	}
@@ -283,14 +309,10 @@ export async function buildV2Guides({ root, spec }) {
 
 	const scheme = spec.components?.securitySchemes?.bearerAuth;
 
-	// The generated pages: everything in GUIDES_DIR except the hand-written .mdx pages.
+	// GUIDES_DIR holds only generated pages: start it afresh, so a removed guide disappears.
 	const dir = path.resolve(root, GUIDES_DIR);
+	await rm(dir, { recursive: true, force: true });
 	await mkdir(dir, { recursive: true });
-	for (const file of await readdir(dir)) {
-		if (file.endsWith('.md')) {
-			await rm(path.join(dir, file));
-		}
-	}
 
 	for (const guide of GUIDES) {
 		/** @type {string[]} */
@@ -315,12 +337,13 @@ export async function buildV2Guides({ root, spec }) {
 			parts.push(many ? `## ${heading}\n\n${linkify(body)}` : linkify(promoteHeadings(body)));
 		}
 		parts.push(
-			`_This page is generated from the [API v2 OpenAPI spec](${'https://api.notify.lk/v2/openapi.json'}), version ${spec.info?.version ?? ''}._`,
+			`_This page is generated from the [API v2 OpenAPI spec](${PUBLIC_SPEC_URL}), version ${spec.info?.version ?? ''}._`,
 		);
 
 		const frontmatter = [
 			'---',
 			'# Generated from the OpenAPI spec by src/integrations/v2-guides.mjs. Do not edit.',
+			`slug: v2/guides/${guide.slug}`,
 			`title: ${JSON.stringify(guide.title)}`,
 			`description: ${JSON.stringify(guide.description)}`,
 			'---',
