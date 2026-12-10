@@ -2,7 +2,8 @@ name: Build
 
 on:
   pull_request:
-    branches: [starlight]
+    # master too, so the PR that merges starlight into master (docs/RUNBOOK.md, step 7.1) is built.
+    branches: [starlight, master]
 
 permissions:
   contents: read
