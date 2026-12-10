@@ -54,7 +54,7 @@ Needs: Cloudflare access to the account that holds the `notify.lk` zone (Pages: 
 - [ ] **Settings** > **Variables and Secrets**, for both **Production** and **Preview**:
   - `PNPM_VERSION` = `12.23.0`. It must equal `packageManager` in `package.json`. The v3 image does not read that field, and would otherwise install its own default pnpm. Update this variable whenever `packageManager` changes.
   - Node.js: set nothing. The v3 image reads `.nvmrc` (`26.13.1`), so `.nvmrc` stays the only place the version is set. Don't add `NODE_VERSION`: two sources drift apart.
-  - `SPEC_URL` (**placeholder**: the change that adds the generated v2 reference names the real variable; use the exact name `astro.config.mjs` reads). Production: `https://api.notify.lk/v2/openapi.json`. Preview: `https://api-staging.notify.lk/v2/openapi.json`. Add it when that change is merged into `starlight`, not before.
+  - `SPEC_URL`. Production: `https://api.notify.lk/v2/openapi.json` (the default, so it can be left unset). Preview: `spec/openapi.snapshot.json`, until the production spec endpoint is deployed; after that, leave it unset.
 - [ ] **Settings** > **Build** > **Branch control**: automatic production deployments on. Preview deployments: **Custom branches**, include `*`, exclude `master` (until step 7 every push to `master` would fail to build).
 - [ ] Leave **build comments** on pull requests on. Cloudflare does not build PRs from forks; that is expected for a public repository.
 
@@ -261,10 +261,9 @@ organisation.
 
 **Verify**
 
-- [ ] Both print `https://developer.notify.lk/v2/` (a request without a token gets the `401` envelope):
+- [ ] It prints `https://developer.notify.lk/v2/` (a request without a token gets the `401` envelope). Check staging the same way with its own API host:
   ```sh
-  curl -sS https://api.notify.lk/v2/contacts         | jq -r .error.doc_url
-  curl -sS https://api-staging.notify.lk/v2/contacts | jq -r .error.doc_url
+  curl -sS https://api.notify.lk/v2/contacts | jq -r .error.doc_url
   ```
 - [ ] `curl -sS -o /dev/null -w '%{http_code}\n' https://developer.notify.lk/v2/` prints `200`: the page opens without logging in.
 - [ ] The old PHP v2 client repository shows the **archived** banner.
