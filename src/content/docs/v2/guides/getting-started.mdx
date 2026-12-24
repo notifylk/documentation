@@ -19,7 +19,7 @@ API v2 is served at `https://api.notify.lk/v2`. Requests and responses are JSON,
 
    A token has full access unless you create it with limited scopes. See [Authentication](/v2/guides/authentication/).
 
-3. **Check the token.** [`GET /account`](/v2/reference/operations/getaccount/) works with any token and returns your account and its credit balance:
+3. **Check the token.** [`GET /account`](/v2/reference/operations/getaccount/) returns your account and its credit balance. A token with limited scopes needs `account:read`:
 
    ```sh
    curl https://api.notify.lk/v2/account \
@@ -40,6 +40,8 @@ API v2 is served at `https://api.notify.lk/v2`. Requests and responses are JSON,
        "client_ref": "order-1234"
      }'
    ```
+
+   The body must be JSON, sent with the `Content-Type: application/json` header. Without the header, or with a form-encoded body, the request fails with `415 unsupported_media_type`.
 
    Use a new unique `Idempotency-Key`, such as a UUID, for each send, and the same key when you retry it after a timeout or a network error: the retry then never sends or bills twice. See [Idempotency](/v2/guides/idempotency/).
 
