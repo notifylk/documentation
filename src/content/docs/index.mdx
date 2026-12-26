@@ -1,0 +1,40 @@
+---
+title: Notify.lk developer documentation
+description: Integrate Notify.lk SMS with your application. API v1 is the stable API; API v2, a REST API, is in beta.
+template: splash
+hero:
+  title: Notify.lk developer documentation
+  tagline: Send SMS from your own application with the Notify.lk API, or connect the tools you already use.
+  actions:
+    - text: API v1 documentation
+      link: /v1/
+      icon: right-arrow
+      variant: primary
+    - text: API v2 (beta)
+      link: /v2/
+      variant: secondary
+---
+
+import { Badge, Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+<CardGrid>
+	<Card title="API v1" icon="approve-check">
+		<Badge text="Stable" variant="success" />
+
+		The stable API, and the default. Send SMS and check your account balance with a user ID and an API key. Existing integrations keep working.
+
+		<LinkCard title="API v1 overview and integrations" href="/v1/" />
+		<LinkCard title="Direct API endpoints" href="/v1/api-endpoints/" />
+	</Card>
+	<Card title="API v2" icon="rocket">
+		<Badge text="Beta" variant="caution" />
+
+		A REST API for messages, contacts and groups. It is in beta: access is enabled per account on request.
+
+		<LinkCard title="API v2 introduction" href="/v2/" />
+	</Card>
+</CardGrid>
+
+## Need an account?
+
+[Sign up for Notify.lk](https://app.notify.lk/register) to get your API keys, or read more about the service at [www.notify.lk](https://www.notify.lk/).
