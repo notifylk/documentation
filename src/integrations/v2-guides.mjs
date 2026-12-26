@@ -65,7 +65,7 @@ export const GUIDES = [
 		slug: 'concepts',
 		title: 'Concepts and conventions',
 		description:
-			'Messages and campaigns, channels, compatibility, phone numbers, the address book, statuses, scheduled sends, request IDs, amounts, timestamps and ids.',
+			'Messages and campaigns, data retention, channels, compatibility, phone numbers, the address book, statuses, scheduled sends, request IDs, amounts, timestamps and ids.',
 		sections: [
 			'Concepts',
 			'Channels',
@@ -84,7 +84,7 @@ export const GUIDES = [
 	{
 		slug: 'errors',
 		title: 'Errors',
-		description: 'The API v2 error envelope and every error code, with its HTTP status and meaning.',
+		description: 'The API v2 error envelope, every error code with its HTTP status and meaning, and how unknown fields are handled.',
 		sections: ['Errors'],
 	},
 	{

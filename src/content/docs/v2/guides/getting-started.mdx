@@ -43,9 +43,15 @@ API v2 is served at `https://api.notify.lk/v2`. Requests and responses are JSON,
 
    The body must be JSON, sent with the `Content-Type: application/json` header. Without the header, or with a form-encoded body, the request fails with `415 unsupported_media_type`.
 
+   Field names must match the reference exactly. A field or query parameter the API does not know is rejected with `422 validation_failed`, so a typo never changes what is sent. See [Unknown fields](/v2/guides/errors/#unknown-fields).
+
+   A `body` in Sinhala, Tamil or any other text that GSM cannot carry is detected and sent as unicode, which fits fewer characters in each segment. Set `unicode` to choose the encoding yourself.
+
+   To send later, add `scheduled_at` with an ISO 8601 date-time and offset, such as `2026-07-10T15:00:00+05:30`. See [Scheduled sends](/v2/guides/concepts/#scheduled-sends).
+
    Use a new unique `Idempotency-Key`, such as a UUID, for each send, and the same key when you retry it after a timeout or a network error: the retry then never sends or bills twice. See [Idempotency](/v2/guides/idempotency/).
 
-   The response lists the campaign the send created and one message per recipient, each with its own `id` and `status`.
+   The response lists the campaign the send created and one message per recipient (a number listed twice gets one message), each with its own `id` and `status`.
 
 5. **Track delivery.** Get a message with [`GET /messages/{id}`](/v2/reference/operations/getmessage/) to see its status: `queued`, then `sent`, then `delivered`, or one of the failure statuses `failed` and `undelivered`. See [Statuses](/v2/guides/concepts/#statuses). Instead of polling, you can receive [webhooks](/v2/guides/webhooks/) when a message is delivered or fails.
 
