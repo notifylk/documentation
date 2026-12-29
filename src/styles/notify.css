@@ -1,0 +1,340 @@
+/*
+ * Variant C. White pages, light code panels and one family (Instrument Sans). The brand blue is
+ * kept for buttons, links and "you are here".
+ */
+
+:root {
+	--sl-font: 'Instrument Sans Variable';
+	--sl-font-mono: 'JetBrains Mono Variable';
+	--sl-text-body: 1rem;
+	--sl-line-height: 1.7;
+	--sl-text-h1: 2.25rem;
+	--sl-text-h2: 1.5rem;
+	--sl-text-h3: 1.1875rem;
+	--sl-text-h4: 1.0625rem;
+}
+@media (min-width: 50rem) {
+	:root {
+		--sl-nav-height: 6.25rem;
+		--sl-nav-pad-y: 0rem;
+		--sl-sidebar-width: 17.5rem;
+	}
+}
+
+/* Dark theme. */
+:root {
+	--sl-color-white: #f4f7f8;
+	--sl-color-gray-1: #e3e9ec;
+	--sl-color-gray-2: #c2ccd1;
+	--sl-color-gray-3: #97a5ac;
+	--sl-color-gray-4: #5a6970;
+	--sl-color-gray-5: #323e44;
+	--sl-color-gray-6: #20292d;
+	--sl-color-black: #14191c;
+	--sl-color-accent-low: #12384b;
+	--sl-color-accent: #3a9fd6;
+	--sl-color-accent-high: #8ccdef;
+	--sl-color-bg-nav: #14191c;
+	--sl-color-bg-sidebar: #14191c;
+	--sl-color-hairline: #29343a;
+	--notify-code-bg: #1b2226;
+	--notify-soft: #1e272b;
+	--notify-button: #8ccdef;
+	--notify-button-hover: #b5dff5;
+	--notify-on-button: #0b2839;
+	--notify-get: #8ccdef;
+	--notify-post: #85d6a8;
+	--notify-patch: #f0c56b;
+	--notify-delete: #ff9fac;
+}
+
+/* Light theme. */
+:root[data-theme='light'] {
+	--sl-color-white: #15222c;
+	--sl-color-gray-1: #22313b;
+	--sl-color-gray-2: #3a4952;
+	--sl-color-gray-3: #55656e;
+	--sl-color-gray-4: #82919a;
+	--sl-color-gray-5: #d3dbdf;
+	--sl-color-gray-6: #edf1f3;
+	--sl-color-gray-7: #f5f8f9;
+	--sl-color-black: #ffffff;
+	--sl-color-accent-low: #e4f2f9;
+	--sl-color-accent: #0f78b0;
+	--sl-color-accent-high: #0b5f8c;
+	--sl-color-text-accent: #0b6a9c;
+	--sl-color-bg-nav: #ffffff;
+	--sl-color-bg-sidebar: #ffffff;
+	--sl-color-hairline: #e4eaed;
+	--notify-code-bg: #f5f8f9;
+	--notify-soft: #f3f7f9;
+	--notify-button: #0b6a9c;
+	--notify-button-hover: #084f73;
+	--notify-on-button: #ffffff;
+	--notify-get: #0b6a9c;
+	--notify-post: #17663a;
+	--notify-patch: #7a5200;
+	--notify-delete: #a81f35;
+}
+
+h1,
+h2,
+h3,
+h4,
+.sl-markdown-content :is(h1, h2, h3, h4) {
+	font-weight: 600;
+	letter-spacing: -0.015em;
+}
+
+/* JetBrains Mono joins characters such as // and => into one. Show code as it is typed. */
+code,
+pre,
+.expressive-code pre > code {
+	font-variant-ligatures: none;
+}
+
+.site-title img {
+	height: 1.625rem;
+}
+
+/* Beta notice. */
+.sl-banner {
+	padding-block: 0.5rem;
+	border-bottom: 1px solid var(--sl-color-hairline);
+	background: var(--notify-soft);
+	color: var(--sl-color-gray-2);
+	font-size: 0.875rem;
+	box-shadow: none;
+}
+.sl-banner a {
+	color: var(--sl-color-white);
+}
+
+.content-panel + .content-panel {
+	border-top: 0;
+	padding-top: 0;
+}
+
+/* Sidebar. */
+.sidebar-content a {
+	display: flex;
+	justify-content: space-between;
+	align-items: baseline;
+	gap: 0.5rem;
+	border-radius: 0.375rem;
+	font-size: 0.9063rem;
+}
+.sidebar-content a[aria-current='page'],
+.sidebar-content a[aria-current='page']:is(:hover, :focus) {
+	background: var(--sl-color-gray-6);
+	color: var(--sl-color-white);
+}
+.sidebar-content ul ul li {
+	margin-inline-start: 0;
+	padding-inline-start: 0;
+	border-inline-start: 0;
+}
+.sidebar-content .top-level > li + li:has(> details) {
+	margin-top: 1.25rem;
+}
+.sidebar-content .large {
+	font-size: 0.9063rem;
+}
+.sidebar-content a .sl-badge {
+	flex-shrink: 0;
+	padding: 0;
+	border: 0;
+	background: none;
+	font-size: 0.6875rem;
+	font-weight: 600;
+	white-space: nowrap;
+	color: var(--sl-color-gray-3);
+}
+.sidebar-content a .sl-badge.sl-openapi-method-get {
+	color: var(--notify-get);
+}
+.sidebar-content a .sl-badge.sl-openapi-method-post {
+	color: var(--notify-post);
+}
+.sidebar-content a .sl-badge:is(.sl-openapi-method-patch, .sl-openapi-method-put) {
+	color: var(--notify-patch);
+}
+.sidebar-content a .sl-badge.sl-openapi-method-delete {
+	color: var(--notify-delete);
+}
+
+/* Table of contents: one line down the side, marked at the current section. */
+.right-sidebar {
+	border-inline-start: 0 !important;
+}
+.right-sidebar h2 {
+	font-size: 0.875rem;
+}
+.right-sidebar ul ul,
+.right-sidebar h2 + ul {
+	border-inline-start: 1px solid var(--sl-color-hairline);
+}
+.right-sidebar ul ul {
+	border: 0;
+}
+.right-sidebar a[aria-current='true'] {
+	box-shadow: -1px 0 0 var(--sl-color-accent), inset 1px 0 0 var(--sl-color-accent);
+	color: var(--sl-color-white);
+}
+
+/* Buttons. */
+.sl-link-button {
+	padding: 0.5625rem 1.125rem;
+	border-radius: 0.5rem;
+	font-size: 0.9375rem;
+	font-weight: 600;
+}
+.sl-link-button.primary {
+	border-color: var(--notify-button);
+	background: var(--notify-button);
+	color: var(--notify-on-button);
+}
+.sl-link-button.primary:hover {
+	border-color: var(--notify-button-hover);
+	background: var(--notify-button-hover);
+}
+.sl-link-button.secondary {
+	border-color: var(--sl-color-gray-4);
+	background: var(--sl-color-black);
+	color: var(--sl-color-white);
+}
+
+/* Tips and notes use the brand blue. Cautions keep their own colour. */
+.starlight-aside {
+	border-radius: 0.5rem;
+	border-inline-start: 0;
+}
+.starlight-aside--tip,
+.starlight-aside--note {
+	--sl-color-asides-text-accent: var(--sl-color-accent-high);
+	background-color: var(--sl-color-accent-low);
+}
+
+/* Home page. */
+.home-hero + .sl-markdown-content {
+	margin-top: 2.5rem;
+}
+.try {
+	display: grid;
+	gap: 1rem;
+}
+.try > div {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	margin: 0 !important;
+	padding: 1.25rem;
+	border: 1px solid var(--sl-color-gray-5);
+	border-radius: 0.75rem;
+}
+.try .expressive-code {
+	margin-top: auto;
+	padding-top: 1rem;
+}
+.tools ul {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+	padding: 0;
+	list-style: none;
+}
+.tools li {
+	margin: 0 !important;
+}
+.tools a {
+	display: block;
+	padding: 0.5rem 1rem;
+	border: 1px solid var(--sl-color-gray-5);
+	border-radius: 0.5rem;
+	color: var(--sl-color-white);
+	font-weight: 500;
+	text-decoration: none;
+}
+.tools a:hover {
+	border-color: var(--sl-color-gray-3);
+}
+.band {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 1rem 2rem;
+	padding: 1.5rem;
+	border-radius: 0.75rem;
+	background: var(--notify-soft);
+}
+.sl-markdown-content .band {
+	margin-top: 3rem;
+}
+.sl-markdown-content .band + .band {
+	margin-top: 1rem;
+}
+.band > * {
+	margin: 0 !important;
+}
+.band p {
+	margin-top: 0.25rem !important;
+}
+@media (min-width: 50rem) {
+	.try {
+		grid-template-columns: 1fr 1fr;
+	}
+}
+
+/* API v2 reference (starlight-openapi). `:root:root` outweighs the plugin's scoped styles. */
+:root:root .sl-openapi-example div.expressive-code .frame pre {
+	background-color: var(--ec-codeBg);
+}
+:root:root .sl-openapi-key-required,
+:root:root .sl-openapi-request-body-required {
+	color: var(--notify-delete);
+}
+:root:root .sl-openapi-type,
+:root:root .sl-openapi-section-panel a,
+.sl-markdown-content a code {
+	color: var(--sl-color-accent-high);
+}
+:root:root .sl-openapi-section-panel [role='tab']:not([aria-selected='true']) {
+	color: var(--sl-color-gray-2);
+}
+:root:root .sl-openapi-operation-description {
+	overflow: hidden;
+	border-bottom: 1px solid var(--sl-color-gray-5);
+	border-radius: 0.5rem;
+}
+:root:root .sl-openapi-snippets .expressive-code pre {
+	border: 0;
+	border-radius: 0;
+}
+
+/* Wide screens: the request stays in view beside the parameters and responses. */
+@media (min-width: 80rem) {
+	:root:has(.sl-openapi-operation-description) {
+		--sl-content-width: 78rem;
+	}
+	.sl-markdown-content:has(> .sl-openapi-operation-description) {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+		column-gap: 2.5rem;
+		align-items: start;
+	}
+	.sl-markdown-content:has(> .sl-openapi-operation-description) > * {
+		grid-column: 1;
+		min-width: 0;
+	}
+	:root:root .sl-markdown-content > .sl-openapi-operation-description {
+		position: sticky;
+		top: calc(var(--sl-nav-height) + 1.5rem);
+		grid-column: 2;
+		grid-row: 1 / span 60;
+		margin: 0;
+	}
+	.sl-markdown-content > .sl-openapi-operation-description + * {
+		margin-top: 0 !important;
+	}
+}

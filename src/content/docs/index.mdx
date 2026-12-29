@@ -1,0 +1,79 @@
+---
+title: Notify.lk developer documentation
+description: Integrate Notify.lk SMS with your application. API v1 is the stable API; API v2, a REST API, is in beta.
+template: splash
+hero:
+  title: Send SMS from your own application
+  tagline: Notify.lk is an SMS gateway for Sri Lanka. Call the API from any language with your user ID and API key, or connect a tool you already use, such as WooCommerce or Zapier.
+  actions:
+    - text: Start with API v1
+      link: /v1/api-endpoints/
+      variant: primary
+    - text: See API v2 (beta)
+      link: /v2/
+      variant: secondary
+---
+
+import { LinkButton } from '@astrojs/starlight/components';
+
+## Try it
+
+<div class="try">
+<div>
+
+### Send a test from your browser
+
+Fill in your [user ID and API key](https://app.notify.lk/settings/api-keys) and a phone number, then open the URL. `NotifyDEMO` works before you have your own sender ID. Don't use it for OTPs.
+
+```text wrap
+https://app.notify.lk/api/v1/send?user_id=[USER_ID]&api_key=[API_KEY]&sender_id=NotifyDEMO&to=[TO]&message=Test
+```
+
+</div>
+<div>
+
+### Start with your coding agent
+
+These docs are also published as plain text for AI tools. Copy this prompt into yours. It asks the agent to keep your key out of the code.
+
+```text wrap
+Read https://developer.notify.lk/llms.txt, then add SMS sending to this project with the Notify.lk API v1. Read the user ID and API key from environment variables.
+```
+
+</div>
+</div>
+
+## Connect a tool
+
+Plugins and libraries for software you already use.
+
+<div class="tools">
+
+- [WooCommerce](/v1/#woocommerce-integration)
+- [Ninja Forms](/v1/#ninja-forms-integration)
+- [Zapier](/v1/#zapier-integration)
+- [PHP library](/v1/#php-integration)
+
+</div>
+
+<div class="band">
+<div>
+
+## Need delivery tracking, contacts or groups?
+
+API v2 is a REST API that covers them. It is in beta, and access is enabled per account on request.
+
+</div>
+<LinkButton href="/v2/guides/getting-started/" variant="secondary">Get started with API v2</LinkButton>
+</div>
+
+<div class="band">
+<div>
+
+## Need an account?
+
+Sign up to get your API keys, or read about the service at [www.notify.lk](https://www.notify.lk/).
+
+</div>
+<LinkButton href="https://app.notify.lk/register" variant="secondary">Sign up for Notify.lk</LinkButton>
+</div>

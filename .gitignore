@@ -1,0 +1,27 @@
+# Astro build output and generated types
+dist/
+.astro/
+
+# Dependencies
+node_modules/
+
+# Logs and local environment
+*.log
+.env
+.env.*
+
+# OS and editor files
+.DS_Store
+.idea/
+.vscode/
+
+# Jekyll (the live site until the switch-over)
+_site/
+.jekyll-cache/
+
+# API v2: the spec copy starlight-openapi reads, the guides generated from the spec
+# (src/integrations/v2-guides.mjs; Getting started is the hand-written .mdx), and local spec
+# files for SPEC_URL (the CI snapshot, spec/openapi.snapshot.json, is checked in).
+.cache/
+src/content/docs/v2/guides/_generated/
+spec/*.local.json

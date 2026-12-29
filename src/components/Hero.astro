@@ -1,0 +1,116 @@
+---
+/**
+ * The home page's hero: the headline beside one API v1 request in cURL, PHP and Node.js. Other
+ * pages with a hero (404) keep Starlight's own.
+ */
+import { Code, LinkButton, TabItem, Tabs } from '@astrojs/starlight/components';
+import Default from '@astrojs/starlight/components/Hero.astro';
+
+const { data } = Astro.locals.starlightRoute.entry;
+const { title = data.title, tagline, actions = [] } = data.hero ?? {};
+const isHome = Astro.url.pathname === '/';
+
+const curl = `curl https://app.notify.lk/api/v1/send \\
+  -d user_id=$NOTIFY_USER_ID \\
+  -d api_key=$NOTIFY_API_KEY \\
+  -d sender_id=MyBrand \\
+  -d to=94771234567 \\
+  --data-urlencode "message=Your order has shipped."
+
+# {"status": "success", "data": "Sent"}`;
+
+const php = `$query = http_build_query([
+    'user_id' => getenv('NOTIFY_USER_ID'),
+    'api_key' => getenv('NOTIFY_API_KEY'),
+    'sender_id' => 'MyBrand',
+    'to' => '94771234567',
+    'message' => 'Your order has shipped.',
+]);
+
+echo file_get_contents("https://app.notify.lk/api/v1/send?$query");`;
+
+const node = `const response = await fetch('https://app.notify.lk/api/v1/send', {
+  method: 'POST',
+  body: new URLSearchParams({
+    user_id: process.env.NOTIFY_USER_ID,
+    api_key: process.env.NOTIFY_API_KEY,
+    sender_id: 'MyBrand',
+    to: '94771234567',
+    message: 'Your order has shipped.',
+  }),
+});
+console.log(await response.json());`;
+---
+
+{
+	!isHome ? (
+		<Default />
+	) : (
+		<div class="home-hero">
+			<div>
+				<h1 id="_top" data-page-title set:html={title} />
+				{tagline && <p set:html={tagline} />}
+				<div class="actions">
+					{actions.map(({ text, link, variant }) => (
+						<LinkButton href={link} variant={variant}>
+							{text}
+						</LinkButton>
+					))}
+				</div>
+			</div>
+			<div class="request sl-markdown-content" data-pagefind-ignore>
+				<Tabs>
+					<TabItem label="cURL">
+						<Code code={curl} lang="sh" frame="none" />
+					</TabItem>
+					<TabItem label="PHP">
+						<Code code={php} lang="php" frame="none" />
+					</TabItem>
+					<TabItem label="Node.js">
+						<Code code={node} lang="js" frame="none" />
+					</TabItem>
+				</Tabs>
+			</div>
+		</div>
+	)
+}
+
+<style>
+	.home-hero {
+		display: grid;
+		gap: 2.5rem;
+		padding-block: 1.5rem 1rem;
+	}
+	.home-hero > * {
+		min-width: 0;
+	}
+	h1 {
+		font-size: clamp(2.25rem, 1.5rem + 2.6vw, 3.25rem);
+		line-height: 1.12;
+		color: var(--sl-color-white);
+		text-wrap: balance;
+	}
+	p {
+		max-width: 46ch;
+		margin-block: 1.25rem 1.75rem;
+		font-size: 1.125rem;
+		line-height: 1.65;
+	}
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.625rem;
+	}
+	/* The longest sample's height, so changing tabs does not move the page. */
+	.request :global(pre) {
+		min-height: 19.5rem;
+	}
+	@media (min-width: 64rem) {
+		.home-hero {
+			grid-template-columns: 1fr 1.15fr;
+			align-items: center;
+			gap: 3.5rem;
+			padding-block: 3rem 2rem;
+		}
+	}
+</style>

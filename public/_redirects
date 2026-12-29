@@ -1,0 +1,20 @@
+# Cloudflare Pages redirects: https://developers.cloudflare.com/pages/configuration/redirects/
+#
+# The old Jekyll site (GitHub Pages, until the switch-over) had two pages: `/` (README.md)
+# and `/api-endpoints/` (api-endpoints/README.md). Both now live under /v1/. `/` stays the
+# home page, which links to /v1/. Fragments (#send-sms, #account-status) carry over,
+# because the new page keeps the same headings.
+
+# api-endpoints/README.md
+/api-endpoints                 /v1/api-endpoints/  301
+/api-endpoints/                /v1/api-endpoints/  301
+/api-endpoints/README          /v1/api-endpoints/  301
+/api-endpoints/README.html     /v1/api-endpoints/  301
+/api-endpoints/README.md       /v1/api-endpoints/  301
+/api-endpoints/index.html      /v1/api-endpoints/  301
+/api-endpoints/*               /v1/api-endpoints/  301
+
+# README.md (the old home page's own file names; `/` itself is the new home page)
+/README                        /v1/  301
+/README.html                   /v1/  301
+/README.md                     /v1/  301
