@@ -117,7 +117,7 @@ Needs: write access to the app's private deployment repository.
 Review the **Production** deployment at `https://$PAGES_HOST/`, once the generated v2
 reference is merged into `starlight` and built.
 
-- [ ] Every sidebar page opens, in light and dark mode. Logo, fonts and colours match www.notify.lk; the header links to www.notify.lk and to the dashboard sign-up work.
+- [ ] Every sidebar page opens, in light and dark mode. The header tabs switch the sidebar between API v1, API v2 guides and API v2 reference; the header's log in and sign up links, and the home page's link to www.notify.lk, work.
 - [ ] Search finds `send` and `contacts`.
 - [ ] v2: every page shows the **Beta** banner; the reference matches `https://api.notify.lk/v2/openapi.json` (compare a few operations); the webhook page lists `52.58.66.82` and `52.58.5.45`; every operation has a `curl` sample; there is no "try it".
 - [ ] `/llms.txt` and `/robots.txt` open; an unknown path shows the 404 page, with status `404`.

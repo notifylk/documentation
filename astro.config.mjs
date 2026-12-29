@@ -79,21 +79,41 @@ export default defineConfig({
 				{ tag: 'link', attrs: { rel: 'apple-touch-icon', href: '/apple-touch-icon.png' } },
 			],
 			customCss: [
-				'@fontsource/open-sans/400.css',
-				'@fontsource/open-sans/600.css',
-				'@fontsource/open-sans/700.css',
+				'@fontsource-variable/instrument-sans/index.css',
+				'@fontsource-variable/jetbrains-mono/index.css',
 				'./src/styles/notify.css',
 			],
 			components: {
-				// Adds the www.notify.lk and dashboard sign-up links to the header.
+				// Two rows: logo, search and account links, then the section tabs.
+				Header: './src/components/Header.astro',
+				// The same links in the mobile menu, where the header has no room for them.
 				SocialIcons: './src/components/HeaderLinks.astro',
+				// The home page opens with a request in three languages.
+				Hero: './src/components/Hero.astro',
 			},
-			// Adds the Beta banner to every page under /v2/, including the generated reference.
+			// Adds the Beta banner to every page under /v2/, including the generated reference, and
+			// limits the sidebar to the section (tab) the page is in.
 			routeMiddleware: './src/routeData.ts',
 			expressiveCode: {
 				// The spec's curl samples (`x-codeSamples`) use `lang: Shell`, the Redocly
 				// convention. Shiki's language names are lowercase.
-				shiki: { langAlias: { Shell: 'shell' } },
+				shiki: { langAlias: { Shell: 'shell', PHP: 'php', JavaScript: 'javascript' } },
+				themes: ['github-dark', 'github-light'],
+				useStarlightUiThemeColors: false,
+				styleOverrides: {
+					borderRadius: '0.5rem',
+					borderColor: 'var(--sl-color-gray-5)',
+					codeBackground: 'var(--notify-code-bg)',
+					codeFontFamily: 'var(--__sl-font-mono)',
+					codeFontSize: '0.8125rem',
+					frames: {
+						frameBoxShadowCssValue: 'none',
+						editorBackground: 'var(--notify-code-bg)',
+						terminalBackground: 'var(--notify-code-bg)',
+						terminalTitlebarBackground: 'var(--notify-code-bg)',
+						terminalTitlebarBorderBottomColor: 'transparent',
+					},
+				},
 			},
 			social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/notifylk' }],
 			sidebar: [
