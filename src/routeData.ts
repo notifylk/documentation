@@ -7,7 +7,7 @@ import { sectionOf } from './sections';
  * frontmatter of their own. A page with its own `banner` shows both, the Beta notice first.
  */
 const V2_BETA_BANNER =
-	'API v2 is in beta and is enabled per account. <a href="/v2/reference/#beta">What beta means</a> · <a href="/v1/">API v1</a> is the stable API.';
+	'API v2 is in beta and open to every account. <a href="/v2/reference/#beta">What beta means</a> · <a href="/v1/">API v1</a> is the stable API.<br />The PHP and Node.js SDKs in the code samples are not released yet. Use the curl samples until then.';
 
 type Sidebar = StarlightRouteData['sidebar'];
 
