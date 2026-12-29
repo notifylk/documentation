@@ -3,7 +3,7 @@ title: Getting started
 description: Get API v2 access, create a token, and send your first SMS with the Notify.lk REST API.
 ---
 
-import { Steps } from '@astrojs/starlight/components';
+import { Aside, Steps } from '@astrojs/starlight/components';
 
 API v2 is served at `https://api.notify.lk/v2`. Requests and responses are JSON, and every request authenticates with a bearer token.
 
@@ -17,7 +17,7 @@ API v2 is served at `https://api.notify.lk/v2`. Requests and responses are JSON,
    export NOTIFY_API_TOKEN='<your token>'
    ```
 
-   A token has full access unless you create it with limited scopes. See [Authentication](/v2/guides/authentication/).
+   A token has full access unless you limit its scopes or the sender IDs it can use. See [Authentication](/v2/guides/authentication/).
 
 3. **Check the token.** [`GET /account`](/v2/reference/operations/getaccount/) returns your account and its credit balance. A token with limited scopes needs `account:read`:
 
@@ -52,6 +52,16 @@ API v2 is served at `https://api.notify.lk/v2`. Requests and responses are JSON,
    Use a new unique `Idempotency-Key`, such as a UUID, for each send, and the same key when you retry it after a timeout or a network error: the retry then never sends or bills twice. See [Idempotency](/v2/guides/idempotency/).
 
    The response lists the campaign the send created and one message per recipient (a number listed twice gets one message), each with its own `id` and `status`.
+
+   Recipients are saved to your contacts, unless you pass `save_contacts: false`. To also add them to one of your groups, pass the group's `id` in `save_to_group_id`. This does not send to the group's members, only to the numbers in `to`. See [Address book](/v2/guides/concepts/#address-book).
+
+   <Aside type="note" title="Coming from API v1?">
+   `save_to_group_id` is the v2 counterpart of v1's `contact_group`, with these differences:
+
+   - It takes the group's `grp_…` id, not a number. [`GET /groups`](/v2/reference/operations/listgroups/) lists your groups with their ids; a token with limited scopes needs `contacts:read` for that.
+   - A group that is not on your account fails with `422 validation_failed`, where v1 ignores it.
+   - It cannot be combined with `save_contacts: false`.
+   </Aside>
 
 5. **Track delivery.** Get a message with [`GET /messages/{id}`](/v2/reference/operations/getmessage/) to see its status: `queued`, then `sent`, then `delivered`, or one of the failure statuses `failed` and `undelivered`. See [Statuses](/v2/guides/concepts/#statuses). Instead of polling, you can receive [webhooks](/v2/guides/webhooks/) when a message is delivered or fails.
 

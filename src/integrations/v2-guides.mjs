@@ -51,7 +51,7 @@ export const GUIDES = [
 	{
 		slug: 'authentication',
 		title: 'Authentication',
-		description: 'API v2 tokens: how to create them, scopes and expiry.',
+		description: 'API v2 tokens: how to create them, scopes, sender ID limits and expiry.',
 		lead: [
 			'Every request authenticates with an API token, sent as a bearer token in the `Authorization` header:',
 			'',
