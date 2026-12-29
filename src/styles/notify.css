@@ -27,6 +27,12 @@
 	--notify-accent-hover: #0b5f8c;
 }
 
+/* Header logo: Starlight stretches it to the full header height (40px on desktop), larger than
+   the 31px-high PNG. Keep it below its natural size so it stays sharp. */
+.site-title img {
+	height: 1.5rem;
+}
+
 /* Landing page: the version cards. */
 .version-cards .card {
 	display: flex;
